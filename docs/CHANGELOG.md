@@ -12,6 +12,34 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.9.1 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.9.1" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **The gateway serves accounts.** `GET /v1/resolve` takes `account`, and
+  `GET /v1/accounts`, `PATCH /v1/accounts/{account_id}` and `DELETE
+  /v1/accounts/{account_id}` reach the broker's account routes (0.9.0) with the
+  caller's subject headers. The gateway relays the broker's answer as it is,
+  status and body, so callers see its error codes; account labels are never
+  logged. Fourth step of
+  [#130](https://github.com/Prescott-Data/nexus-framework/issues/130).
+- `/v1/resolve` and the account routes are now in the gateway's OpenAPI.
+
+**Fixed**
+
+- **The broker's OpenAPI loads again.** 0.9.0 left `ConnectionSummary`'s
+  `created_at` and `updated_at` inside `AccountSummary`, which then defined
+  `created_at` twice; code generators refused the file. The gateway's broker
+  client is regenerated from the corrected spec.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.9.0 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>

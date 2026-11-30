@@ -107,8 +107,38 @@ const (
 	TokenResponseHealthStatusUnknown   TokenResponseHealthStatus = "unknown"
 )
 
+// AccountSummary A workspace's account with a provider. Never carries a credential.
+type AccountSummary struct {
+	// Connection The account's active connection, if it has one.
+	Connection *struct {
+		HealthStatus *string             `json:"health_status,omitempty"`
+		Id           *openapi_types.UUID `json:"id,omitempty"`
+		Scopes       *[]string           `json:"scopes,omitempty"`
+		Status       *string             `json:"status,omitempty"`
+		UpdatedAt    *time.Time          `json:"updated_at,omitempty"`
+	} `json:"connection,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// ExternalId The provider's stable id for the account, when the broker knows it (see params.identity).
+	ExternalId *string             `json:"external_id,omitempty"`
+	Id         *openapi_types.UUID `json:"id,omitempty"`
+
+	// IsDefault Resolve returns this account when none is named.
+	IsDefault *bool `json:"is_default,omitempty"`
+
+	// Label What a person reads, usually an email address or handle.
+	Label        *string             `json:"label,omitempty"`
+	ProviderId   *openapi_types.UUID `json:"provider_id,omitempty"`
+	ProviderName *string             `json:"provider_name,omitempty"`
+}
+
 // ConnectionSummary defines model for ConnectionSummary.
 type ConnectionSummary struct {
+	// AccountId The account the connection belongs to, when it belongs to one.
+	AccountId *openapi_types.UUID `json:"account_id,omitempty"`
+
+	// AccountLabel The account's label (usually an email address or handle).
+	AccountLabel      *string                        `json:"account_label,omitempty"`
 	AuthType          *ConnectionSummaryAuthType     `json:"auth_type,omitempty"`
 	CreatedAt         *time.Time                     `json:"created_at,omitempty"`
 	HealthStatus      *ConnectionSummaryHealthStatus `json:"health_status,omitempty"`
@@ -189,9 +219,14 @@ type ProviderProfile struct {
 	AuthUrl    *string                    `json:"auth_url,omitempty"`
 
 	// Category Category grouping for the provider (e.g. "CRM & Sales", "Analytics")
-	Category     *string `json:"category,omitempty"`
-	ClientId     *string `json:"client_id,omitempty"`
+	Category *string `json:"category,omitempty"`
+	ClientId *string `json:"client_id,omitempty"`
+
+	// ClientSecret Never returned; see client_secret_fingerprint.
 	ClientSecret *string `json:"client_secret,omitempty"`
+
+	// ClientSecretFingerprint First 16 hex characters of the SHA-256 of the stored client secret. Absent on rows registered before 0.6.4 until their next rotation or first use.
+	ClientSecretFingerprint *string `json:"client_secret_fingerprint,omitempty"`
 
 	// Description Human-readable description of the provider
 	Description *string             `json:"description,omitempty"`
@@ -312,7 +347,10 @@ type TokenResponse struct {
 	// HealthStatus Current health status of the connection
 	HealthStatus *TokenResponseHealthStatus `json:"health_status,omitempty"`
 	IdToken      *string                    `json:"id_token,omitempty"`
-	RefreshToken *string                    `json:"refresh_token,omitempty"`
+
+	// RefreshToken Never returned since 0.6.8: the refresh token is the master secret and stays in the broker.
+	// Deprecated:
+	RefreshToken *string `json:"refresh_token,omitempty"`
 
 	// Strategy Auth strategy configuration (e.g. type, config)
 	Strategy  *map[string]interface{} `json:"strategy,omitempty"`
@@ -321,6 +359,30 @@ type TokenResponse struct {
 
 // TokenResponseHealthStatus Current health status of the connection
 type TokenResponseHealthStatus string
+
+// GetAccountsParams defines parameters for GetAccounts.
+type GetAccountsParams struct {
+	WorkspaceId string `form:"workspace_id" json:"workspace_id"`
+
+	// ProviderName Only this provider's accounts.
+	ProviderName *string `form:"provider_name,omitempty" json:"provider_name,omitempty"`
+}
+
+// DeleteAccountsAccountIDParams defines parameters for DeleteAccountsAccountID.
+type DeleteAccountsAccountIDParams struct {
+	WorkspaceId *string `form:"workspace_id,omitempty" json:"workspace_id,omitempty"`
+	Reason      *string `form:"reason,omitempty" json:"reason,omitempty"`
+}
+
+// PatchAccountsAccountIDJSONBody defines parameters for PatchAccountsAccountID.
+type PatchAccountsAccountIDJSONBody struct {
+	// IsDefault true makes it the default for its provider. false is refused; make another account the default instead.
+	IsDefault *bool   `json:"is_default,omitempty"`
+	Label     *string `json:"label,omitempty"`
+
+	// WorkspaceId When given, must be the account's workspace.
+	WorkspaceId *string `json:"workspace_id,omitempty"`
+}
 
 // GetAuthCallbackParams defines parameters for GetAuthCallback.
 type GetAuthCallbackParams struct {
@@ -353,6 +415,9 @@ type GetConnectionsParams struct {
 type GetConnectionsResolveParams struct {
 	WorkspaceId  string `form:"workspace_id" json:"workspace_id"`
 	ProviderName string `form:"provider_name" json:"provider_name"`
+
+	// Account One of the workspace's accounts with the provider, by account id, external id or exact label (in that order of precedence). Without it, the default account's connection; a workspace with no default (or none active) gets its most recently connected one.
+	Account *string `form:"account,omitempty" json:"account,omitempty"`
 }
 
 // RevokeConnectionJSONBody defines parameters for RevokeConnection.
@@ -383,6 +448,9 @@ type PostSamlAcsFormdataBody struct {
 	// SAMLResponse Base64-encoded SAML response from the IdP
 	SAMLResponse string `form:"SAMLResponse" json:"SAMLResponse"`
 }
+
+// PatchAccountsAccountIDJSONRequestBody defines body for PatchAccountsAccountID for application/json ContentType.
+type PatchAccountsAccountIDJSONRequestBody PatchAccountsAccountIDJSONBody
 
 // PostAuthCaptureCredentialJSONRequestBody defines body for PostAuthCaptureCredential for application/json ContentType.
 type PostAuthCaptureCredentialJSONRequestBody PostAuthCaptureCredentialJSONBody
@@ -478,6 +546,17 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
+	// GetAccounts request
+	GetAccounts(ctx context.Context, params *GetAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAccountsAccountID request
+	DeleteAccountsAccountID(ctx context.Context, accountID openapi_types.UUID, params *DeleteAccountsAccountIDParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchAccountsAccountIDWithBody request with any body
+	PatchAccountsAccountIDWithBody(ctx context.Context, accountID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PatchAccountsAccountID(ctx context.Context, accountID openapi_types.UUID, body PatchAccountsAccountIDJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetAuthCallback request
 	GetAuthCallback(ctx context.Context, params *GetAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -554,6 +633,54 @@ type ClientInterface interface {
 
 	// GetSamlMetadataProviderID request
 	GetSamlMetadataProviderID(ctx context.Context, providerID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+func (c *Client) GetAccounts(ctx context.Context, params *GetAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccountsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteAccountsAccountID(ctx context.Context, accountID openapi_types.UUID, params *DeleteAccountsAccountIDParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccountsAccountIDRequest(c.Server, accountID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchAccountsAccountIDWithBody(ctx context.Context, accountID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchAccountsAccountIDRequestWithBody(c.Server, accountID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchAccountsAccountID(ctx context.Context, accountID openapi_types.UUID, body PatchAccountsAccountIDJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchAccountsAccountIDRequest(c.Server, accountID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 func (c *Client) GetAuthCallback(ctx context.Context, params *GetAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -892,6 +1019,186 @@ func (c *Client) GetSamlMetadataProviderID(ctx context.Context, providerID opena
 	return c.Client.Do(req)
 }
 
+// NewGetAccountsRequest generates requests for GetAccounts
+func NewGetAccountsRequest(server string, params *GetAccountsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "workspace_id", runtime.ParamLocationQuery, params.WorkspaceId); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if params.ProviderName != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "provider_name", runtime.ParamLocationQuery, *params.ProviderName); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteAccountsAccountIDRequest generates requests for DeleteAccountsAccountID
+func NewDeleteAccountsAccountIDRequest(server string, accountID openapi_types.UUID, params *DeleteAccountsAccountIDParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "accountID", runtime.ParamLocationPath, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.WorkspaceId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "workspace_id", runtime.ParamLocationQuery, *params.WorkspaceId); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Reason != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "reason", runtime.ParamLocationQuery, *params.Reason); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPatchAccountsAccountIDRequest calls the generic PatchAccountsAccountID builder with application/json body
+func NewPatchAccountsAccountIDRequest(server string, accountID openapi_types.UUID, body PatchAccountsAccountIDJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchAccountsAccountIDRequestWithBody(server, accountID, "application/json", bodyReader)
+}
+
+// NewPatchAccountsAccountIDRequestWithBody generates requests for PatchAccountsAccountID with any type of body
+func NewPatchAccountsAccountIDRequestWithBody(server string, accountID openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "accountID", runtime.ParamLocationPath, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetAuthCallbackRequest generates requests for GetAuthCallback
 func NewGetAuthCallbackRequest(server string, params *GetAuthCallbackParams) (*http.Request, error) {
 	var err error
@@ -1171,6 +1478,22 @@ func NewGetConnectionsResolveRequest(server string, params *GetConnectionsResolv
 					queryValues.Add(k, v2)
 				}
 			}
+		}
+
+		if params.Account != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "account", runtime.ParamLocationQuery, *params.Account); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
 		}
 
 		queryURL.RawQuery = queryValues.Encode()
@@ -1798,6 +2121,17 @@ func WithBaseURL(baseURL string) ClientOption {
 
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
+	// GetAccountsWithResponse request
+	GetAccountsWithResponse(ctx context.Context, params *GetAccountsParams, reqEditors ...RequestEditorFn) (*GetAccountsResponse, error)
+
+	// DeleteAccountsAccountIDWithResponse request
+	DeleteAccountsAccountIDWithResponse(ctx context.Context, accountID openapi_types.UUID, params *DeleteAccountsAccountIDParams, reqEditors ...RequestEditorFn) (*DeleteAccountsAccountIDResponse, error)
+
+	// PatchAccountsAccountIDWithBodyWithResponse request with any body
+	PatchAccountsAccountIDWithBodyWithResponse(ctx context.Context, accountID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchAccountsAccountIDResponse, error)
+
+	PatchAccountsAccountIDWithResponse(ctx context.Context, accountID openapi_types.UUID, body PatchAccountsAccountIDJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchAccountsAccountIDResponse, error)
+
 	// GetAuthCallbackWithResponse request
 	GetAuthCallbackWithResponse(ctx context.Context, params *GetAuthCallbackParams, reqEditors ...RequestEditorFn) (*GetAuthCallbackResponse, error)
 
@@ -1874,6 +2208,72 @@ type ClientWithResponsesInterface interface {
 
 	// GetSamlMetadataProviderIDWithResponse request
 	GetSamlMetadataProviderIDWithResponse(ctx context.Context, providerID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetSamlMetadataProviderIDResponse, error)
+}
+
+type GetAccountsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		Accounts *[]AccountSummary `json:"accounts,omitempty"`
+	}
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccountsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccountsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteAccountsAccountIDResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAccountsAccountIDResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAccountsAccountIDResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type PatchAccountsAccountIDResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r PatchAccountsAccountIDResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PatchAccountsAccountIDResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
 }
 
 type GetAuthCallbackResponse struct {
@@ -2351,6 +2751,41 @@ func (r GetSamlMetadataProviderIDResponse) StatusCode() int {
 	return 0
 }
 
+// GetAccountsWithResponse request returning *GetAccountsResponse
+func (c *ClientWithResponses) GetAccountsWithResponse(ctx context.Context, params *GetAccountsParams, reqEditors ...RequestEditorFn) (*GetAccountsResponse, error) {
+	rsp, err := c.GetAccounts(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccountsResponse(rsp)
+}
+
+// DeleteAccountsAccountIDWithResponse request returning *DeleteAccountsAccountIDResponse
+func (c *ClientWithResponses) DeleteAccountsAccountIDWithResponse(ctx context.Context, accountID openapi_types.UUID, params *DeleteAccountsAccountIDParams, reqEditors ...RequestEditorFn) (*DeleteAccountsAccountIDResponse, error) {
+	rsp, err := c.DeleteAccountsAccountID(ctx, accountID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAccountsAccountIDResponse(rsp)
+}
+
+// PatchAccountsAccountIDWithBodyWithResponse request with arbitrary body returning *PatchAccountsAccountIDResponse
+func (c *ClientWithResponses) PatchAccountsAccountIDWithBodyWithResponse(ctx context.Context, accountID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchAccountsAccountIDResponse, error) {
+	rsp, err := c.PatchAccountsAccountIDWithBody(ctx, accountID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchAccountsAccountIDResponse(rsp)
+}
+
+func (c *ClientWithResponses) PatchAccountsAccountIDWithResponse(ctx context.Context, accountID openapi_types.UUID, body PatchAccountsAccountIDJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchAccountsAccountIDResponse, error) {
+	rsp, err := c.PatchAccountsAccountID(ctx, accountID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchAccountsAccountIDResponse(rsp)
+}
+
 // GetAuthCallbackWithResponse request returning *GetAuthCallbackResponse
 func (c *ClientWithResponses) GetAuthCallbackWithResponse(ctx context.Context, params *GetAuthCallbackParams, reqEditors ...RequestEditorFn) (*GetAuthCallbackResponse, error) {
 	rsp, err := c.GetAuthCallback(ctx, params, reqEditors...)
@@ -2594,6 +3029,66 @@ func (c *ClientWithResponses) GetSamlMetadataProviderIDWithResponse(ctx context.
 		return nil, err
 	}
 	return ParseGetSamlMetadataProviderIDResponse(rsp)
+}
+
+// ParseGetAccountsResponse parses an HTTP response from a GetAccountsWithResponse call
+func ParseGetAccountsResponse(rsp *http.Response) (*GetAccountsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccountsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Accounts *[]AccountSummary `json:"accounts,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAccountsAccountIDResponse parses an HTTP response from a DeleteAccountsAccountIDWithResponse call
+func ParseDeleteAccountsAccountIDResponse(rsp *http.Response) (*DeleteAccountsAccountIDResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAccountsAccountIDResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParsePatchAccountsAccountIDResponse parses an HTTP response from a PatchAccountsAccountIDWithResponse call
+func ParsePatchAccountsAccountIDResponse(rsp *http.Response) (*PatchAccountsAccountIDResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PatchAccountsAccountIDResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
 }
 
 // ParseGetAuthCallbackResponse parses an HTTP response from a GetAuthCallbackWithResponse call
