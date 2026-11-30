@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Nexus Broker API
-  version: 0.9.0
+  version: 0.9.1
   description: |
     Internal API for the Nexus Broker service. 
     This service handles OAuth 2.0 and OIDC flows, encrypts tokens, and manages provider configurations.
@@ -238,6 +238,12 @@ components:
           format: date-time
           nullable: true
           description: Set when the connection was revoked; absent otherwise.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
         account_id:
           type: string
           format: uuid
@@ -279,12 +285,6 @@ components:
             scopes: { type: array, items: { type: string } }
             health_status: { type: string }
             updated_at: { type: string, format: date-time }
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
 
     RevokeResult:
       type: object

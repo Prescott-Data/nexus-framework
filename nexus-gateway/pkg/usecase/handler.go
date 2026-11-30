@@ -485,6 +485,12 @@ func (h *Handler) ResolveToken(w http.ResponseWriter, r *http.Request) {
 		WorkspaceId:  workspaceID,
 		ProviderName: providerName,
 	}
+	// account names one of the workspace's accounts with the provider (id,
+	// external id or exact label). It is not logged: a label is usually an
+	// email address.
+	if account := strings.TrimSpace(r.URL.Query().Get("account")); account != "" {
+		params.Account = &account
+	}
 	resp, err := h.brokerClient.GetConnectionsResolveWithResponse(r.Context(), params)
 	if err != nil {
 		logging.Error(r.Context(), "resolve_token.broker_error", map[string]any{"error": err.Error()})

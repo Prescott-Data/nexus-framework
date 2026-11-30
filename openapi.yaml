@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Nexus Gateway API
-  version: 0.9.0
+  version: 0.9.1
   description: |
     Stable v1 contract for the Nexus Gateway. This spec freezes the agent-facing endpoints.
     Breaking changes require a new major version (e.g., /v2). Additive changes only in v1.
@@ -221,6 +221,171 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /v1/resolve:
+    get:
+      summary: Resolve a workspace's credential for a provider
+      operationId: resolveToken
+      description: >
+        Returns the active credential of one of the workspace's accounts with the
+        provider. Without `account`, the default account's; a workspace with no
+        default, or whose default has no active connection, gets its most recently
+        connected one.
+      parameters:
+        - in: query
+          name: workspace_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: provider_name
+          required: true
+          schema: { type: string }
+        - in: query
+          name: account
+          required: false
+          schema: { type: string }
+          description: >
+            One of the workspace's accounts with the provider: its account id,
+            external id or exact label, in that order of precedence.
+      responses:
+        '200':
+          description: Token JSON proxied from Broker
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No active connection (account_not_found when an account was named)
+        '409':
+          description: account_ambiguous, a label two accounts share; name the account by id or external id
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /v1/accounts:
+    get:
+      summary: List a workspace's accounts with its providers
+      operationId: listAccounts
+      description: The accounts in use, default first per provider, each with its active connection. Never a credential.
+      parameters:
+        - in: query
+          name: workspace_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: provider_name
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: The accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /v1/accounts/{account_id}:
+    patch:
+      summary: Make an account the default, or relabel it
+      operationId: updateAccount
+      parameters:
+        - in: path
+          name: account_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_default:
+                  type: boolean
+                  description: true makes it the default for its provider. false is refused; make another account the default instead.
+                label:
+                  type: string
+                  maxLength: 256
+                workspace_id:
+                  type: string
+                  description: When given, must be the account's workspace.
+      responses:
+        '200':
+          description: The account as it now is
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: account_not_found
+        '410':
+          $ref: '#/components/responses/Gone'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+    delete:
+      summary: Disconnect an account
+      operationId: revokeAccount
+      description: >
+        Revokes each of the account's connections (credential destroyed, agent
+        sessions closed, the provider told where it supports RFC 7009), then the
+        account. Idempotent. Disconnecting the default leaves the provider with no
+        default until another account is made the default.
+      parameters:
+        - in: path
+          name: account_id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: workspace_id
+          required: false
+          schema: { type: string }
+        - in: query
+          name: reason
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+                workspace_id: { type: string }
+      responses:
+        '200':
+          description: Each connection's revocation result
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: account_not_found
+        '502':
+          $ref: '#/components/responses/UpstreamError'
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -315,6 +480,32 @@ components:
         status:
           type: string
           enum: [active, pending, failed]
+    Account:
+      type: object
+      description: A workspace's account with a provider. Never carries a credential.
+      properties:
+        id: { type: string, format: uuid }
+        provider_id: { type: string, format: uuid }
+        provider_name: { type: string }
+        external_id:
+          type: string
+          description: The provider's stable id for the account, when the broker knows it.
+        label:
+          type: string
+          description: What a person reads, usually an email address or handle.
+        is_default:
+          type: boolean
+          description: Resolve returns this account when none is named.
+        created_at: { type: string, format: date-time }
+        connection:
+          type: object
+          description: The account's active connection, if it has one.
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string }
+            scopes: { type: array, items: { type: string } }
+            health_status: { type: string }
+            updated_at: { type: string, format: date-time }
     TokenResponse:
       type: object
       properties:
