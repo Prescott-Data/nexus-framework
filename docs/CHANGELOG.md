@@ -12,6 +12,33 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.8.0 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.8.0" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **On-behalf-of agent sessions.** `POST /v1/agent-sessions/obo` issues an agent
+  session for a person after the operator's own identity backend verifies them
+  (`BACKEND_AUTH_URL`, `POST /auth/verify-agent-token`). The requested scopes must
+  be in both the person's permissions and the agent's `allowed_scopes`, the
+  connection must belong to the verified person, and the session records whom it
+  acts for, their tenant and clearance level. Every issue and refusal is audited
+  with its reason. See [On-behalf-of delegation](guides/obo-delegation.md).
+- **`BACKEND_AUTH_URL`**, optional and validated at startup: HTTPS, or HTTP on
+  loopback for development. Without it the endpoint answers `503 obo_disabled`.
+
+**Note**
+
+- The provider access token in the session is not downscoped by Nexus, and
+  closing or expiring the session does not revoke it at the provider.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.7.1 <span class="changelog-date">2026-10-27</span>
 
 <div class="changelog-meta" markdown>
