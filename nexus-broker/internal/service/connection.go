@@ -370,6 +370,11 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 		}
 	}
 
+	// Which account this consent was for, where the provider declares how to tell
+	// (#130). The id_token is trusted only when it was verified above.
+	identity, earlier := s.accountFor(ctx, stateData.WorkspaceID, connID, conn.ProviderID, p, tokens,
+		hasIDToken && containsScope(conn.Scopes, "openid"))
+
 	tokenJSON, err := json.Marshal(tokens)
 	if err != nil {
 		return "", false, ErrInternalWithErr(err, "token_marshal_failed", "Failed to serialize token response")
@@ -393,7 +398,7 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 		}); err != nil {
 			return ErrInternalWithErr(err, "token_store_failed", "Failed to store tokens")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID); err != nil {
+		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, identity, earlier); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil

@@ -64,9 +64,17 @@ func (m *MockConnectionRepository) UpdateHealthStatus(ctx context.Context, id uu
 	return args.Error(0)
 }
 
-func (m *MockConnectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error) {
-	args := m.Called(ctx, connectionID, workspaceID, providerID)
+func (m *MockConnectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (uuid.UUID, error) {
+	args := m.Called(ctx, connectionID, workspaceID, providerID, identity, earlier)
 	return args.Get(0).(uuid.UUID), args.Error(1)
+}
+
+func (m *MockConnectionRepository) UnidentifiedAccount(ctx context.Context, workspaceID string, providerID uuid.UUID) (*domain.UnidentifiedAccount, error) {
+	args := m.Called(ctx, workspaceID, providerID)
+	if u, ok := args.Get(0).(*domain.UnidentifiedAccount); ok {
+		return u, args.Error(1)
+	}
+	return nil, args.Error(1)
 }
 
 func (m *MockConnectionRepository) MarkRevoked(ctx context.Context, id uuid.UUID, reason string, revokedAt time.Time, providerRevoked bool) (int64, error) {

@@ -125,7 +125,7 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 			}
 			return ErrInternalWithErr(err, "credential_store_failed", "Failed to store credentials")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID); err != nil {
+		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil

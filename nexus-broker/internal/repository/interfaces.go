@@ -27,14 +27,26 @@ type ConnectionRepository interface {
 	UpdateHealthStatus(ctx context.Context, id uuid.UUID, status string) error
 	ListByWorkspace(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
 	// Activate makes a connection whose consent just completed the active grant of
-	// its account, and returns the account's id. The account is the workspace's
-	// default account with the provider, created if the workspace has none. The
-	// account's previous active connection is marked "superseded"; the
-	// workspace's other accounts with the provider are left alone. It locks the
-	// account row, so two consents completing for one account at once are taken
-	// one after the other. Call it inside the transaction that stores the
-	// connection's credential.
-	Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error)
+	// its account, and returns the account's id.
+	//
+	// With no identity, the account is the workspace's default account with the
+	// provider, created if the workspace has none, and its previous active
+	// connection (and any active connection with no account yet) is superseded.
+	//
+	// With an identity, the account is the one with that external id, created if
+	// new (it becomes the default only if the workspace has none), and only that
+	// account's previous connection is superseded. If earlier names the external
+	// id learned for the workspace's unidentified account, that account takes it
+	// first, so a consent for the same account reconnects it instead of adding a
+	// second one.
+	//
+	// Activations for one workspace and provider are taken one after the other
+	// (a transaction-scoped advisory lock). Call it inside the transaction that
+	// stores the connection's credential.
+	Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (uuid.UUID, error)
+	// UnidentifiedAccount returns the workspace's account with the provider that
+	// has no external id yet and has an active connection, or sql.ErrNoRows.
+	UnidentifiedAccount(ctx context.Context, workspaceID string, providerID uuid.UUID) (*domain.UnidentifiedAccount, error)
 	// MarkRevoked moves a connection to the terminal "revoked" status and stamps
 	// revoked_at/revocation_reason/provider_revoked. It is a no-op on an
 	// already-revoked row so a repeated revoke request stays idempotent, and it

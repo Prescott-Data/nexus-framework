@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/migrate"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -216,7 +217,7 @@ func TestAccountsActivateSupersedesOnlyWithinTheAccount(t *testing.T) {
 
 	// The first consent creates the workspace's default account.
 	first := seedConnection(t, db, "ws", p, "pending", "0 seconds")
-	accountID, err := repo.Activate(ctx, first, "ws", p)
+	accountID, err := repo.Activate(ctx, first, "ws", p, nil, nil)
 	if err != nil {
 		t.Fatalf("activate first: %v", err)
 	}
@@ -238,7 +239,7 @@ func TestAccountsActivateSupersedesOnlyWithinTheAccount(t *testing.T) {
 
 	// Reconnecting the default account supersedes its previous grant only.
 	again := seedConnection(t, db, "ws", p, "pending", "0 seconds")
-	again2, err := repo.Activate(ctx, again, "ws", p)
+	again2, err := repo.Activate(ctx, again, "ws", p, nil, nil)
 	if err != nil {
 		t.Fatalf("activate reconnect: %v", err)
 	}
@@ -265,7 +266,7 @@ func TestAccountsActivateSupersedesAnUnattachedLeftover(t *testing.T) {
 	// by the next consent, as a reconnect always replaced it.
 	leftover := seedConnection(t, db, "ws", p, "active", "1 day")
 	next := seedConnection(t, db, "ws", p, "pending", "0 seconds")
-	if _, err := repo.Activate(context.Background(), next, "ws", p); err != nil {
+	if _, err := repo.Activate(context.Background(), next, "ws", p, nil, nil); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
 	if got := connection(t, db, leftover); got.Status != "superseded" {
@@ -282,7 +283,7 @@ func TestAccountsActivateNeverRevivesARevokedConnection(t *testing.T) {
 	if _, err := db.Exec(`UPDATE connections SET status = 'revoked', revoked_at = NOW() WHERE id = $1`, c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Activate(context.Background(), c, "ws", p); err != nil {
+	if _, err := repo.Activate(context.Background(), c, "ws", p, nil, nil); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
 	if got := connection(t, db, c); got.Status != "revoked" {
@@ -296,7 +297,7 @@ func TestAccountsHoldOneActiveConnectionPerAccount(t *testing.T) {
 	p := seedProvider(t, db)
 
 	c := seedConnection(t, db, "ws", p, "pending", "0 seconds")
-	accountID, err := repo.Activate(context.Background(), c, "ws", p)
+	accountID, err := repo.Activate(context.Background(), c, "ws", p, nil, nil)
 	if err != nil {
 		t.Fatalf("activate: %v", err)
 	}
@@ -320,7 +321,7 @@ func TestAccountsConcurrentConsentsShareOneDefault(t *testing.T) {
 	errs := make(chan error, n)
 	for _, c := range conns {
 		go func(c uuid.UUID) {
-			_, err := repo.Activate(context.Background(), c, "ws", p)
+			_, err := repo.Activate(context.Background(), c, "ws", p, nil, nil)
 			errs <- err
 		}(c)
 	}
@@ -334,5 +335,202 @@ func TestAccountsConcurrentConsentsShareOneDefault(t *testing.T) {
 	_ = db.QueryRow(`SELECT COUNT(*) FROM connections WHERE workspace_id = 'ws' AND status = 'active'`).Scan(&active)
 	if accounts != 1 || active != 1 {
 		t.Errorf("after %d concurrent consents: %d accounts and %d active connections, want 1 and 1", n, accounts, active)
+	}
+}
+
+// --- With identities (#130 step 2) -------------------------------------------------
+
+func account(t *testing.T, db *sqlx.DB, id uuid.UUID) (externalID sql.NullString, label sql.NullString, isDefault bool) {
+	t.Helper()
+	if err := db.QueryRow(`SELECT external_id, label, is_default FROM provider_accounts WHERE id = $1`, id).
+		Scan(&externalID, &label, &isDefault); err != nil {
+		t.Fatalf("read account: %v", err)
+	}
+	return
+}
+
+func activate(t *testing.T, repo *connectionRepository, db *sqlx.DB, p uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (connID, accountID uuid.UUID) {
+	t.Helper()
+	connID = seedConnection(t, db, "ws", p, "pending", "0 seconds")
+	accountID, err := repo.Activate(context.Background(), connID, "ws", p, identity, earlier)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	return connID, accountID
+}
+
+func TestAccountsASecondIdentityIsAddedBesideTheFirst(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	connA, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "a@example.test"}, nil)
+	connB, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b", Label: "b@example.test"}, nil)
+
+	if accA == accB {
+		t.Fatal("two identities landed on one account")
+	}
+	if got := connection(t, db, connA); got.Status != "active" {
+		t.Errorf("first account's grant: got %q, want it still active", got.Status)
+	}
+	if got := connection(t, db, connB); got.Status != "active" || got.AccountID.UUID != accB {
+		t.Errorf("second account's grant: got %+v", got)
+	}
+	ext, label, isDefault := account(t, db, accA)
+	if ext.String != "sub-a" || label.String != "a@example.test" || !isDefault {
+		t.Errorf("first account: %v %v default=%v, want sub-a, its email, default", ext, label, isDefault)
+	}
+	if _, _, isDefault := account(t, db, accB); isDefault {
+		t.Error("the second account became the default; the default changes only when asked")
+	}
+}
+
+func TestAccountsReconnectingAnIdentitySupersedesOnlyItsGrant(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	connA, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "old@example.test"}, nil)
+	connB, _ := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b"}, nil)
+	connA2, accA2 := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "new@example.test"}, nil)
+
+	if accA2 != accA {
+		t.Fatalf("reconnect landed on account %s, want %s", accA2, accA)
+	}
+	if got := connection(t, db, connA); got.Status != "superseded" {
+		t.Errorf("the account's previous grant: got %q, want superseded", got.Status)
+	}
+	if got := connection(t, db, connA2); got.Status != "active" {
+		t.Errorf("the account's new grant: got %q, want active", got.Status)
+	}
+	if got := connection(t, db, connB); got.Status != "active" {
+		t.Errorf("the other account's grant: got %q, want it left active", got.Status)
+	}
+	if _, label, _ := account(t, db, accA); label.String != "new@example.test" {
+		t.Errorf("label: got %q, want it refreshed", label.String)
+	}
+	// A consent whose identity has no label keeps the label the account has.
+	activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a"}, nil)
+	if _, label, _ := account(t, db, accA); label.String != "new@example.test" {
+		t.Errorf("label after a consent without one: got %q, want it kept", label.String)
+	}
+}
+
+func TestAccountsTheUnidentifiedAccountTakesItsOwnIdentity(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	// An account from before identities, with its grant.
+	legacyConn, legacy := activate(t, repo, db, p, nil, nil)
+	u, err := repo.UnidentifiedAccount(context.Background(), "ws", p)
+	if err != nil || u.AccountID != legacy || u.ConnectionID != legacyConn {
+		t.Fatalf("UnidentifiedAccount: got %+v, %v", u, err)
+	}
+
+	// A consent for another account, after the broker learned the legacy one is "sub-a".
+	connB, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b"},
+		&domain.IdentifiedAccount{AccountID: legacy, ExternalID: "sub-a"})
+
+	if accB == legacy {
+		t.Fatal("another account's consent landed on the legacy account")
+	}
+	if got := connection(t, db, legacyConn); got.Status != "active" {
+		t.Errorf("legacy grant: got %q, want it left active", got.Status)
+	}
+	if got := connection(t, db, connB); got.Status != "active" {
+		t.Errorf("new grant: got %q", got.Status)
+	}
+	if ext, _, isDefault := account(t, db, legacy); ext.String != "sub-a" || !isDefault {
+		t.Errorf("legacy account: external id %v default=%v, want sub-a and still the default", ext, isDefault)
+	}
+	if _, err := repo.UnidentifiedAccount(context.Background(), "ws", p); err != sql.ErrNoRows {
+		t.Errorf("after identification: got %v, want no unidentified account", err)
+	}
+}
+
+func TestAccountsAConsentForTheUnidentifiedAccountReconnectsIt(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	legacyConn, legacy := activate(t, repo, db, p, nil, nil)
+	newConn, acc := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "a@example.test"},
+		&domain.IdentifiedAccount{AccountID: legacy, ExternalID: "sub-a"})
+
+	if acc != legacy {
+		t.Fatalf("the same account's consent landed on %s, want the legacy account %s", acc, legacy)
+	}
+	if got := connection(t, db, legacyConn); got.Status != "superseded" {
+		t.Errorf("legacy grant: got %q, want superseded by the reconnect", got.Status)
+	}
+	if got := connection(t, db, newConn); got.Status != "active" {
+		t.Errorf("new grant: got %q", got.Status)
+	}
+	var accounts int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM provider_accounts WHERE workspace_id = 'ws'`).Scan(&accounts)
+	if accounts != 1 {
+		t.Errorf("accounts: got %d, want 1", accounts)
+	}
+}
+
+func TestAccountsAnUnidentifiableLegacyAccountIsLeftAlone(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	// The broker could not learn which account the legacy one is: no earlier.
+	legacyConn, legacy := activate(t, repo, db, p, nil, nil)
+	connB, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b"}, nil)
+
+	if accB == legacy {
+		t.Fatal("landed on the legacy account without knowing it is the same one")
+	}
+	if got := connection(t, db, legacyConn); got.Status != "active" {
+		t.Errorf("legacy grant: got %q, want it left active (nothing is superseded on a guess)", got.Status)
+	}
+	if got := connection(t, db, connB); got.Status != "active" {
+		t.Errorf("new grant: got %q", got.Status)
+	}
+	if ext, _, isDefault := account(t, db, legacy); ext.Valid || !isDefault {
+		t.Errorf("legacy account: external id %v default=%v, want still unidentified and the default", ext, isDefault)
+	}
+}
+
+func TestAccountsConcurrentConsentsForTwoIdentities(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	const perAccount = 5
+	type job struct {
+		conn uuid.UUID
+		sub  string
+	}
+	var jobs []job
+	for i := 0; i < perAccount; i++ {
+		for _, sub := range []string{"sub-a", "sub-b"} {
+			jobs = append(jobs, job{seedConnection(t, db, "ws", p, "pending", "0 seconds"), sub})
+		}
+	}
+	errs := make(chan error, len(jobs))
+	for _, j := range jobs {
+		go func(j job) {
+			_, err := repo.Activate(context.Background(), j.conn, "ws", p, &domain.AccountIdentity{ExternalID: j.sub}, nil)
+			errs <- err
+		}(j)
+	}
+	for range jobs {
+		if err := <-errs; err != nil {
+			t.Errorf("concurrent activate: %v", err)
+		}
+	}
+	var accounts, active, defaults int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM provider_accounts WHERE workspace_id = 'ws'`).Scan(&accounts)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM connections WHERE workspace_id = 'ws' AND status = 'active'`).Scan(&active)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM provider_accounts WHERE workspace_id = 'ws' AND is_default`).Scan(&defaults)
+	if accounts != 2 || active != 2 || defaults != 1 {
+		t.Errorf("after %d concurrent consents for two identities: %d accounts, %d active, %d defaults; want 2, 2, 1",
+			len(jobs), accounts, active, defaults)
 	}
 }

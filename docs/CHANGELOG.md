@@ -12,6 +12,42 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.8.2 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.8.2" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **The broker learns which account a consent was for**, where the provider
+  declares how in `params.identity`: from the verified OIDC `id_token`
+  (`"source": "id_token"`, `sub` and `email` by default), or from the profile's
+  `user_info_endpoint` called with the new credential (`"source": "userinfo"`
+  and the fields to read). A `tenant` field folds the organisation into the id
+  for providers like Slack and Microsoft Entra. Second step of
+  [#130](https://github.com/Prescott-Data/nexus-framework/issues/130). See
+  [Telling accounts apart](guides/registering-a-provider.md#telling-accounts-apart).
+- **A consent for another account is added beside the first.** The broker finds
+  or creates the account with that id and replaces only that account's previous
+  connection; a reconnect of the same account replaces its own, as before. A new
+  account becomes the default only when the workspace has none. The account from
+  before identities is identified from its own credential the first time it
+  matters, so reconnecting it doesn't create a second account; if it can't be
+  identified, nothing is replaced on a guess.
+
+**Unchanged**
+
+- Providers that declare no identity behave exactly as in 0.8.1. When a declared
+  identity can't be learned (the user-info call fails), the consent lands as it
+  would with nothing declared.
+- Resolve without an account still returns the most recently connected active
+  connection. Resolving by account, and returning the default, are the next step.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.8.1 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>

@@ -171,7 +171,7 @@ func (s *connectionService) ExchangeSAMLResponse(ctx context.Context, r *http.Re
 		if err := s.tokenRepo.Upsert(txCtx, &domain.Token{ConnectionID: connID, EncryptedData: encryptedData, ExpiresAt: expiresAt}); err != nil {
 			return ErrInternalWithErr(err, "token_store_failed", "Failed to store SAML attributes")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID); err != nil {
+		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil
