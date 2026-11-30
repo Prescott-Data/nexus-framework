@@ -93,9 +93,9 @@ func (r *ConnectionRepository) ListByWorkspace(ctx context.Context, workspaceID 
 	return r.inner.ListByWorkspace(ctx, workspaceID)
 }
 
-func (r *ConnectionRepository) DeactivateOtherActive(ctx context.Context, workspaceID string, providerID uuid.UUID, exceptID uuid.UUID) error {
-	defer observe("connection", "DeactivateOtherActive", time.Now())
-	return r.inner.DeactivateOtherActive(ctx, workspaceID, providerID, exceptID)
+func (r *ConnectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error) {
+	defer observe("connection", "Activate", time.Now())
+	return r.inner.Activate(ctx, connectionID, workspaceID, providerID)
 }
 
 func (r *ConnectionRepository) MarkRevoked(ctx context.Context, id uuid.UUID, reason string, revokedAt time.Time, providerRevoked bool) (int64, error) {

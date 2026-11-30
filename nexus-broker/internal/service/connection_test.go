@@ -523,8 +523,7 @@ func TestConnectionService_SaveCredential(t *testing.T) {
 	tokenRepo.On("Upsert", mock.Anything, mock.MatchedBy(func(t *domain.Token) bool {
 		return t.ConnectionID == connID && t.EncryptedData != ""
 	})).Return(nil)
-	connRepo.On("UpdateStatus", mock.Anything, connID, "active").Return(nil)
-	connRepo.On("DeactivateOtherActive", mock.Anything, "ws-test", providerID, connID).Return(nil)
+	connRepo.On("Activate", mock.Anything, connID, "ws-test", providerID).Return(uuid.New(), nil)
 
 	credentials := map[string]interface{}{"api_key": "my-secret-key"}
 	returnURL, err := svc.SaveCredential(context.Background(), signedState, credentials)
@@ -887,8 +886,7 @@ func TestConnectionService_ExchangeCodeForTokens_Success(t *testing.T) {
 	})).Return(nil)
 
 	// Mock status update
-	connRepo.On("UpdateStatus", mock.Anything, connID, "active").Return(nil)
-	connRepo.On("DeactivateOtherActive", mock.Anything, "ws-exchange", providerID, connID).Return(nil)
+	connRepo.On("Activate", mock.Anything, connID, "ws-exchange", providerID).Return(uuid.New(), nil)
 
 	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-xyz", "", "")
 
@@ -973,8 +971,7 @@ func TestConnectionService_ExchangeCodeForTokens_JSONBody_BasicAuth(t *testing.T
 		return t.ConnectionID == connID && t.EncryptedData != ""
 	})).Return(nil)
 
-	connRepo.On("UpdateStatus", mock.Anything, connID, "active").Return(nil)
-	connRepo.On("DeactivateOtherActive", mock.Anything, "ws-notion", providerID, connID).Return(nil)
+	connRepo.On("Activate", mock.Anything, connID, "ws-notion", providerID).Return(uuid.New(), nil)
 
 	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-notion", "", "")
 
@@ -1049,8 +1046,7 @@ func TestConnectionService_ExchangeCodeForTokens_ExplicitEndpointSkipsDiscovery(
 	tokenRepo.On("Upsert", mock.Anything, mock.MatchedBy(func(token *domain.Token) bool {
 		return token.ConnectionID == connID && token.EncryptedData != ""
 	})).Return(nil)
-	connRepo.On("UpdateStatus", mock.Anything, connID, "active").Return(nil)
-	connRepo.On("DeactivateOtherActive", mock.Anything, "ws-explicit", providerID, connID).Return(nil)
+	connRepo.On("Activate", mock.Anything, connID, "ws-explicit", providerID).Return(uuid.New(), nil)
 
 	_, _, err = svc.ExchangeCodeForTokens(
 		context.Background(), signedState, "auth-code-xyz", "", "",

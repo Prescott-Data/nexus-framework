@@ -12,6 +12,35 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.8.1 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.8.1" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Changed**
+
+- **A connection belongs to an account.** The first step of
+  [#130](https://github.com/Prescott-Data/nexus-framework/issues/130) (more than
+  one account per provider per workspace). Migration `22_add_provider_accounts.sql`
+  adds `provider_accounts` (a workspace's account with a provider, with the
+  provider's id for it and a label once known, and a default flag) and
+  `connections.account_id`. Every workspace and provider with an active
+  connection gets one default account, and its newest active connection (the one
+  resolve returns) is attached to it. No status changes.
+- **A new consent supersedes the previous grant of its own account**, not every
+  connection the workspace has with the provider. Until the broker learns which
+  account a consent was for (the next step of #130), every consent lands on the
+  workspace's default account, so what callers see is unchanged: resolve, token
+  and refresh return what they returned before. The database now holds the rule
+  itself: at most one active connection per account
+  (`connections_one_active_per_account`), and two consents completing for one
+  account at once are applied one after the other.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.8.0 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>
