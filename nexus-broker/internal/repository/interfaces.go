@@ -26,9 +26,15 @@ type ConnectionRepository interface {
 	GetForHealthCheck(ctx context.Context, limit int) ([]*domain.ConnectionWithProvider, error)
 	UpdateHealthStatus(ctx context.Context, id uuid.UUID, status string) error
 	ListByWorkspace(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
-	// DeactivateOtherActive marks all active connections for the same workspace+provider
-	// as "superseded", excluding the connection that just became active.
-	DeactivateOtherActive(ctx context.Context, workspaceID string, providerID uuid.UUID, exceptID uuid.UUID) error
+	// Activate makes a connection whose consent just completed the active grant of
+	// its account, and returns the account's id. The account is the workspace's
+	// default account with the provider, created if the workspace has none. The
+	// account's previous active connection is marked "superseded"; the
+	// workspace's other accounts with the provider are left alone. It locks the
+	// account row, so two consents completing for one account at once are taken
+	// one after the other. Call it inside the transaction that stores the
+	// connection's credential.
+	Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error)
 	// MarkRevoked moves a connection to the terminal "revoked" status and stamps
 	// revoked_at/revocation_reason/provider_revoked. It is a no-op on an
 	// already-revoked row so a repeated revoke request stays idempotent, and it

@@ -178,16 +178,65 @@ func (r *connectionRepository) GetForHealthCheck(ctx context.Context, limit int)
 	return ptrRows, nil
 }
 
-func (r *connectionRepository) DeactivateOtherActive(ctx context.Context, workspaceID string, providerID uuid.UUID, exceptID uuid.UUID) error {
-	_, err := execerFromContext(ctx, r.db).ExecContext(ctx, `
+// Activate attaches the connection to the workspace's default account with the
+// provider and makes it that account's one active connection. In order:
+//
+//  1. Find the default account, creating it if the workspace has none, and lock
+//     its row (FOR UPDATE) so concurrent consents for it run one at a time.
+//  2. Supersede the account's active connection, and any active connection for
+//     the workspace and provider that has no account yet (one from before
+//     accounts existed), as a new consent always has.
+//  3. Activate the new connection on the account.
+//
+// Superseding comes before activating because connections_one_active_per_account
+// is checked statement by statement. The revoked_at guard in step 3 keeps
+// revocation terminal, as UpdateStatus does.
+func (r *connectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error) {
+	if !inTx(ctx) {
+		var accountID uuid.UUID
+		err := r.InTx(ctx, func(txCtx context.Context) error {
+			var err error
+			accountID, err = r.Activate(txCtx, connectionID, workspaceID, providerID)
+			return err
+		})
+		return accountID, err
+	}
+	q := queryerFromContext(ctx, r.db)
+
+	if _, err := q.ExecContext(ctx, `
+		INSERT INTO provider_accounts (workspace_id, provider_id, is_default)
+		VALUES ($1, $2, TRUE)
+		ON CONFLICT (workspace_id, provider_id) WHERE is_default AND revoked_at IS NULL
+		DO NOTHING`, workspaceID, providerID); err != nil {
+		return uuid.Nil, err
+	}
+	var accountID uuid.UUID
+	if err := q.QueryRowContext(ctx, `
+		SELECT id FROM provider_accounts
+		WHERE workspace_id = $1 AND provider_id = $2 AND is_default AND revoked_at IS NULL
+		FOR UPDATE`, workspaceID, providerID).Scan(&accountID); err != nil {
+		return uuid.Nil, err
+	}
+
+	if _, err := q.ExecContext(ctx, `
 		UPDATE connections
 		SET status = 'superseded', updated_at = NOW()
 		WHERE workspace_id = $1
 		  AND provider_id = $2
 		  AND id != $3
-		  AND status = 'active'`,
-		workspaceID, providerID, exceptID)
-	return err
+		  AND status = 'active'
+		  AND (account_id = $4 OR account_id IS NULL)`,
+		workspaceID, providerID, connectionID, accountID); err != nil {
+		return uuid.Nil, err
+	}
+
+	if _, err := q.ExecContext(ctx, `
+		UPDATE connections
+		SET status = 'active', account_id = $2, updated_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL`, connectionID, accountID); err != nil {
+		return uuid.Nil, err
+	}
+	return accountID, nil
 }
 
 // UpdateHealthStatus records the result of a health probe. Like UpdateStatus it

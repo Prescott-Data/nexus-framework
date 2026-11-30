@@ -114,13 +114,21 @@ func TestSOC2_CC61_EncryptionAtRest(t *testing.T) {
 		WithArgs(connID, sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
-	mock.ExpectExec("UPDATE connections SET status").
-		WithArgs("active", connID).
+	// Activation: the workspace's default account with the provider, locked, then
+	// the account's previous connection superseded and this one made active.
+	accountID := uuid.New()
+	mock.ExpectExec("INSERT INTO provider_accounts").
+		WithArgs("ws-test", providerID).
 		WillReturnResult(sqlmock.NewResult(1, 1))
-
+	mock.ExpectQuery("SELECT id FROM provider_accounts").
+		WithArgs("ws-test", providerID).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(accountID.String()))
 	mock.ExpectExec("UPDATE connections").
-		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WithArgs("ws-test", providerID, connID, accountID).
 		WillReturnResult(sqlmock.NewResult(1, 0))
+	mock.ExpectExec("UPDATE connections").
+		WithArgs(connID, accountID).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
 	// 3. Fire the request
