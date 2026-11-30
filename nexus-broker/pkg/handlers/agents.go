@@ -157,7 +157,13 @@ func (h *AgentsHandler) CreateOBOSession(w http.ResponseWriter, r *http.Request)
 	}
 	resp, err := svc.RequestOBOSession(r.Context(), req)
 	if err != nil {
-		h.record(r, "agent_session_refused", nil, map[string]string{"agent_id": req.AgentID, "reason": "obo_verification_failed"})
+		// The audit row says why: the service error's code, not one reason for all.
+		reason := "internal_error"
+		var svcErr *service.ServiceError
+		if errors.As(err, &svcErr) && svcErr.Code != "" {
+			reason = svcErr.Code
+		}
+		h.record(r, "agent_session_refused", nil, map[string]string{"agent_id": req.AgentID, "acting_for": req.ActingFor, "reason": reason})
 		writeServiceError(w, err)
 		return
 	}
