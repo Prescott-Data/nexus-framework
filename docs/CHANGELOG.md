@@ -12,6 +12,44 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.9.0 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.9.0" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **Resolve a named account.** `GET /connections/resolve` takes an optional
+  `account`: the account's id, its external id or its exact label, in that order
+  of precedence. A label two accounts share answers `409 account_ambiguous`; an
+  account with no active connection, `404 account_not_found`. Third step of
+  [#130](https://github.com/Prescott-Data/nexus-framework/issues/130). See
+  [Several Accounts per Provider](guides/multiple-accounts.md).
+- **The accounts routes.** `GET /accounts?workspace_id=&provider_name=` lists a
+  workspace's accounts with their active connections (never a credential).
+  `PATCH /accounts/{id}` makes one the default or relabels it. `DELETE
+  /accounts/{id}` disconnects one: each connection is revoked through the
+  revocation path, then the account. They follow subject binding like the token
+  routes, since labels are usually email addresses.
+- **Connections name their account.** `GET /connections` gives each connection's
+  `account_id` and `account_label`.
+
+**Changed**
+
+- **Resolve without an account returns the default account's connection**, not
+  the most recently connected one. With one account per provider (every
+  workspace before 0.8.2's identities) that is the same connection. With
+  several, it is the default: the first account connected, until another is made
+  the default. A workspace with no default, or whose default has no active
+  connection, still gets the most recently connected one.
+
+The gateway routes for these come next.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.8.2 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>

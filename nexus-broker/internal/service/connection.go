@@ -42,12 +42,16 @@ type ConnectionService interface {
 	ExchangeSAMLResponse(ctx context.Context, r *http.Request) (string, error)
 	GetSAMLMetadata(ctx context.Context, providerID uuid.UUID) ([]byte, error)
 	GetToken(ctx context.Context, connectionID uuid.UUID) (map[string]interface{}, string, error)
-	GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (map[string]interface{}, string, error)
+	GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (map[string]interface{}, string, error)
 	GetCaptureSchema(ctx context.Context, state string) (string, json.RawMessage, error)
 	SaveCredential(ctx context.Context, state string, credentials map[string]interface{}) (string, error)
 	Refresh(ctx context.Context, connectionID uuid.UUID) (*RefreshResponse, error)
 	ListConnections(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
 	RevokeConnection(ctx context.Context, req RevokeRequest) (*RevokeResult, error)
+	ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error)
+	GetAccount(ctx context.Context, id uuid.UUID, workspaceID string) (*domain.Account, error)
+	UpdateAccount(ctx context.Context, req UpdateAccountRequest) (*domain.Account, error)
+	RevokeAccount(ctx context.Context, req RevokeAccountRequest) (*RevokeAccountResult, error)
 }
 
 type connectionService struct {
@@ -431,9 +435,18 @@ func (s *connectionService) inTx(ctx context.Context, fn func(context.Context) e
 	return fn(ctx)
 }
 
-func (s *connectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (map[string]interface{}, string, error) {
-	conn, err := s.connRepo.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName)
+// GetTokenByWorkspaceAndProvider is resolve: the credential of the account
+// named (by id, external id or exact label), or of the default account when
+// none is named (see ConnectionRepository.GetActiveByWorkspaceAndProvider).
+func (s *connectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (map[string]interface{}, string, error) {
+	conn, err := s.connRepo.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName, account)
 	if err != nil {
+		if errors.Is(err, repository.ErrAccountAmbiguous) {
+			return nil, "", ErrConflict("account_ambiguous", "More than one account has that label; name the account by its id or external id")
+		}
+		if account != "" {
+			return nil, "", ErrNotFoundWithErr(err, "account_not_found", "No active connection for that account")
+		}
 		return nil, "", ErrNotFoundWithErr(err, "connection_not_found", "Active connection not found for workspace and provider")
 	}
 

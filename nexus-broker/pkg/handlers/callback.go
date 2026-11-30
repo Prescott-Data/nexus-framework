@@ -323,7 +323,10 @@ func (h *CallbackHandler) ResolveToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, provName, err := h.svc.GetTokenByWorkspaceAndProvider(r.Context(), workspaceID, providerName)
+	// account names one of the workspace's accounts with the provider (id,
+	// external id or exact label); without it, the default account (#130).
+	account := strings.TrimSpace(r.URL.Query().Get("account"))
+	response, provName, err := h.svc.GetTokenByWorkspaceAndProvider(r.Context(), workspaceID, providerName, account)
 	if err != nil {
 		var svcErr *service.ServiceError
 		if errors.As(err, &svcErr) && svcErr.Code == "attention_required" {

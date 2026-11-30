@@ -102,6 +102,7 @@ nav:
       - Your First Connection: getting-started/first-connection.md
   - Guides:
       - Providers: guides/registering-a-provider.md
+      - Several Accounts per Provider: guides/multiple-accounts.md
       - Integrating Agents: guides/integrating-agents.md
       - Go SDK: sdks/go.md
       - TypeScript SDK: sdks/typescript.md
@@ -126,7 +127,7 @@ nav:
 
 
 extra:
-  version: "0.8.2"
+  version: "0.9.0"
   social:
     - icon: material/web
       link: https://developers.prescottdata.io

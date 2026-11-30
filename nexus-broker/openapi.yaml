@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Nexus Broker API
-  version: 0.8.2
+  version: 0.9.0
   description: |
     Internal API for the Nexus Broker service. 
     This service handles OAuth 2.0 and OIDC flows, encrypts tokens, and manages provider configurations.
@@ -238,6 +238,47 @@ components:
           format: date-time
           nullable: true
           description: Set when the connection was revoked; absent otherwise.
+        account_id:
+          type: string
+          format: uuid
+          description: The account the connection belongs to, when it belongs to one.
+        account_label:
+          type: string
+          description: The account's label (usually an email address or handle).
+
+    AccountSummary:
+      type: object
+      description: A workspace's account with a provider. Never carries a credential.
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider_id:
+          type: string
+          format: uuid
+        provider_name:
+          type: string
+        external_id:
+          type: string
+          description: The provider's stable id for the account, when the broker knows it (see params.identity).
+        label:
+          type: string
+          description: What a person reads, usually an email address or handle.
+        is_default:
+          type: boolean
+          description: Resolve returns this account when none is named.
+        created_at:
+          type: string
+          format: date-time
+        connection:
+          type: object
+          description: The account's active connection, if it has one.
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string }
+            scopes: { type: array, items: { type: string } }
+            health_status: { type: string }
+            updated_at: { type: string, format: date-time }
         created_at:
           type: string
           format: date-time
@@ -624,6 +665,15 @@ paths:
           name: provider_name
           required: true
           schema: { type: string }
+        - in: query
+          name: account
+          required: false
+          schema: { type: string }
+          description: >-
+            One of the workspace's accounts with the provider, by account id, external id or
+            exact label (in that order of precedence). Without it, the default account's
+            connection; a workspace with no default (or none active) gets its most recently
+            connected one.
       responses:
         '200':
           description: Stored token response
@@ -632,7 +682,104 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '404':
-          description: Connection not found
+          description: Connection not found (account_not_found when an account was named)
+        '409':
+          description: account_ambiguous, a label two accounts share; name the account by id or external id
+
+  /accounts:
+    get:
+      summary: List a workspace's accounts with its providers
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: query
+          name: workspace_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: provider_name
+          required: false
+          schema: { type: string }
+          description: Only this provider's accounts.
+      responses:
+        '200':
+          description: The accounts in use, default first per provider
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AccountSummary'
+        '400':
+          description: Missing workspace_id
+        '403':
+          description: subject_mismatch or subject_required (subject binding)
+
+  /accounts/{accountID}:
+    patch:
+      summary: Make an account the default, or relabel it
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: path
+          name: accountID
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_default:
+                  type: boolean
+                  description: true makes it the default for its provider. false is refused; make another account the default instead.
+                label:
+                  type: string
+                  maxLength: 256
+                workspace_id:
+                  type: string
+                  description: When given, must be the account's workspace.
+      responses:
+        '200':
+          description: The account as it now is
+        '400':
+          description: nothing_to_update, default_not_unset, label_too_long, invalid_json
+        '403':
+          description: subject_mismatch or subject_required
+        '404':
+          description: account_not_found
+        '410':
+          description: account_revoked
+    delete:
+      summary: Disconnect an account
+      description: >-
+        Revokes every connection of the account through the revocation path (credential
+        destroyed, agent sessions closed, provider told where it supports it), then marks the
+        account disconnected. Idempotent. Disconnecting the default leaves the provider with no
+        default until another account is made the default.
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: path
+          name: accountID
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: workspace_id
+          required: false
+          schema: { type: string }
+        - in: query
+          name: reason
+          required: false
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Each connection's revocation result
+        '403':
+          description: subject_mismatch or subject_required
+        '404':
+          description: account_not_found
 
   /connections/{connectionID}:
     delete:

@@ -187,7 +187,7 @@ func TestTokenRoutesNeverReturnTheRefreshToken(t *testing.T) {
 			h.GetToken(rr, withRoute(req))
 		}},
 		{"resolve", func(m *MockConnectionService) {
-			m.On("GetTokenByWorkspaceAndProvider", mock.Anything, "ws-1", "twitter").Return(stored(), "twitter", nil)
+			m.On("GetTokenByWorkspaceAndProvider", mock.Anything, "ws-1", "twitter", "").Return(stored(), "twitter", nil)
 		}, func(h *CallbackHandler, rr *httptest.ResponseRecorder) {
 			req, _ := http.NewRequest("GET", "/connections/resolve?workspace_id=ws-1&provider_name=twitter", nil)
 			h.ResolveToken(rr, req)

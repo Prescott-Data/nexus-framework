@@ -88,7 +88,7 @@ func TestSubjectBinding_ALookupFailureIsARefusal(t *testing.T) {
 
 func TestSubjectBinding_ResolveIsForTheSubjectsOwnWorkspace(t *testing.T) {
 	svc := new(MockConnectionService)
-	svc.On("GetTokenByWorkspaceAndProvider", mock.Anything, "ws-ada", "github").
+	svc.On("GetTokenByWorkspaceAndProvider", mock.Anything, "ws-ada", "github", "").
 		Return(map[string]interface{}{"access_token": "at-ada"}, "github", nil).Once()
 	handler := NewCallbackHandler(CallbackHandlerConfig{Service: svc, SubjectBinding: "required"})
 
@@ -152,7 +152,7 @@ func TestSubjectBinding_IsExactNotCaseFolded(t *testing.T) {
 	rr = httptest.NewRecorder()
 	handler.ResolveToken(rr, req)
 	assert.Equal(t, http.StatusForbidden, rr.Code)
-	svc.AssertNotCalled(t, "GetTokenByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything)
+	svc.AssertNotCalled(t, "GetTokenByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestStatus_ReportsAConnectionWithoutReleasingAnything(t *testing.T) {

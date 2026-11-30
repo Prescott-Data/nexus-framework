@@ -53,8 +53,8 @@ func (m *MockConnectionService) GetToken(ctx context.Context, connectionID uuid.
 	return nil, args.String(1), args.Error(2)
 }
 
-func (m *MockConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (map[string]interface{}, string, error) {
-	args := m.Called(ctx, workspaceID, providerName)
+func (m *MockConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (map[string]interface{}, string, error) {
+	args := m.Called(ctx, workspaceID, providerName, account)
 	if args.Get(0) != nil {
 		return args.Get(0).(map[string]interface{}), args.String(1), args.Error(2)
 	}
@@ -153,4 +153,36 @@ func TestGetSpec_ServiceError(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	mockSvc.AssertExpectations(t)
+}
+
+func (m *MockConnectionService) ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error) {
+	args := m.Called(ctx, workspaceID, providerName)
+	if a, ok := args.Get(0).([]domain.AccountSummary); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionService) GetAccount(ctx context.Context, id uuid.UUID, workspaceID string) (*domain.Account, error) {
+	args := m.Called(ctx, id, workspaceID)
+	if a, ok := args.Get(0).(*domain.Account); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionService) UpdateAccount(ctx context.Context, req service.UpdateAccountRequest) (*domain.Account, error) {
+	args := m.Called(ctx, req)
+	if a, ok := args.Get(0).(*domain.Account); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionService) RevokeAccount(ctx context.Context, req service.RevokeAccountRequest) (*service.RevokeAccountResult, error) {
+	args := m.Called(ctx, req)
+	if a, ok := args.Get(0).(*service.RevokeAccountResult); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
 }

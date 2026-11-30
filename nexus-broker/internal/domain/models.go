@@ -69,6 +69,45 @@ type ConnectionSummary struct {
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// AccountID and AccountLabel name the account the connection belongs to,
+	// when it belongs to one (#130).
+	AccountID    *uuid.UUID `json:"account_id,omitempty"`
+	AccountLabel *string    `json:"account_label,omitempty"`
+}
+
+// Account is a workspace's account with a provider (#130).
+type Account struct {
+	ID           uuid.UUID
+	WorkspaceID  string
+	ProviderID   uuid.UUID
+	ProviderName string
+	ExternalID   *string
+	Label        *string
+	IsDefault    bool
+	CreatedAt    time.Time
+	RevokedAt    *time.Time
+}
+
+// AccountSummary is an account as GET /accounts lists it: who it is, whether it
+// is the default, and its active connection. Never a credential.
+type AccountSummary struct {
+	ID           uuid.UUID          `json:"id"`
+	ProviderID   uuid.UUID          `json:"provider_id"`
+	ProviderName string             `json:"provider_name"`
+	ExternalID   *string            `json:"external_id,omitempty"`
+	Label        *string            `json:"label,omitempty"`
+	IsDefault    bool               `json:"is_default"`
+	CreatedAt    time.Time          `json:"created_at"`
+	Connection   *AccountConnection `json:"connection,omitempty"`
+}
+
+// AccountConnection is an account's active connection, as listed with it.
+type AccountConnection struct {
+	ID           uuid.UUID `json:"id"`
+	Status       string    `json:"status"`
+	Scopes       []string  `json:"scopes"`
+	HealthStatus string    `json:"health_status"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // ConnectionRevocation is the persisted record of a revocation. It exists so a
