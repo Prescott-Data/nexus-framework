@@ -12,7 +12,7 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
-## 0.8.0 <span class="changelog-date">2026-11-30</span>
+## 0.8.0 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>
 <a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.8.0" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
