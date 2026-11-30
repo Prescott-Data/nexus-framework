@@ -12,6 +12,10 @@ export type {
   RevokeResult,
   TokenResponse,
   NexusErrorEnvelope,
+  Account,
+  AccountScope,
+  DisconnectAccountOptions,
+  DisconnectAccountResult,
 } from './types.js';
 
 export { NexusClient, NexusError } from './NexusClient.js';

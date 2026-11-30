@@ -71,6 +71,11 @@ where it supports it), then the account. If it was the default, the provider
 has no default until another account is made one; resolve then returns the most
 recently connected account.
 
+The SDKs have the same calls: `getToken(ws, provider, account)` and
+`listAccounts` in TypeScript, `get_cached_token(..., account=)` and `list_accounts` in
+Python, `GetCachedTokenForAccount` and `ListAccounts` in Go. Each caches every account
+on its own.
+
 ## Subject binding
 
 Labels are usually email addresses, so the account routes follow

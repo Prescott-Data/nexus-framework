@@ -28,6 +28,14 @@ type ResolveTokenResponse struct {
 // This is the primary method used by MCP servers for dynamic, workspace-scoped auth.
 // Wraps GET /v1/resolve?workspace_id=...&provider_name=...
 func (c *Client) ResolveToken(ctx context.Context, workspaceID, providerName string) (*ResolveTokenResponse, error) {
+	return c.ResolveTokenForAccount(ctx, workspaceID, providerName, "")
+}
+
+// ResolveTokenForAccount is ResolveToken for one of the workspace's accounts
+// with the provider: its account id, external id or exact label. An empty
+// account is the workspace's default account, as ResolveToken.
+// Wraps GET /v1/resolve?workspace_id=...&provider_name=...&account=...
+func (c *Client) ResolveTokenForAccount(ctx context.Context, workspaceID, providerName, account string) (*ResolveTokenResponse, error) {
 	if strings.TrimSpace(workspaceID) == "" {
 		return nil, fmt.Errorf("missing workspace_id")
 	}
@@ -40,6 +48,9 @@ func (c *Client) ResolveToken(ctx context.Context, workspaceID, providerName str
 		url.QueryEscape(workspaceID),
 		url.QueryEscape(providerName),
 	)
+	if a := strings.TrimSpace(account); a != "" {
+		u += "&account=" + url.QueryEscape(a)
+	}
 
 	resp, err := c.do(ctx, http.MethodGet, u, nil, nil)
 	if err != nil {
@@ -112,12 +123,20 @@ func (c *Client) ResolveToken(ctx context.Context, workspaceID, providerName str
 // GetCachedToken resolves a token from the cache or fetches a fresh one from the gateway.
 // This is the high-level method that MCP servers should use.
 func (c *Client) GetCachedToken(ctx context.Context, cache *TokenCache, workspaceID, providerName string) (*CachedToken, error) {
+	return c.GetCachedTokenForAccount(ctx, cache, workspaceID, providerName, "")
+}
+
+// GetCachedTokenForAccount is GetCachedToken for one of the workspace's
+// accounts with the provider ("" for the default account). Each account is
+// cached on its own.
+func (c *Client) GetCachedTokenForAccount(ctx context.Context, cache *TokenCache, workspaceID, providerName, account string) (*CachedToken, error) {
 	if cache == nil {
 		return nil, fmt.Errorf("token cache is nil")
 	}
+	account = strings.TrimSpace(account)
 
 	// Check cache first
-	if cached := cache.Get(workspaceID, providerName); cached != nil {
+	if cached := cache.GetForAccount(workspaceID, providerName, account); cached != nil {
 		if c.Logger != nil {
 			c.Logger.Infof("using cached token for workspace=%s provider=%s", workspaceID, providerName)
 		}
@@ -129,7 +148,7 @@ func (c *Client) GetCachedToken(ctx context.Context, cache *TokenCache, workspac
 		c.Logger.Infof("resolving fresh token for workspace=%s provider=%s", workspaceID, providerName)
 	}
 
-	resolved, err := c.ResolveToken(ctx, workspaceID, providerName)
+	resolved, err := c.ResolveTokenForAccount(ctx, workspaceID, providerName, account)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +193,7 @@ func (c *Client) GetCachedToken(ctx context.Context, cache *TokenCache, workspac
 		ValuePrefix: valuePrefix,
 	}
 
-	cache.Set(workspaceID, providerName, token)
+	cache.SetForAccount(workspaceID, providerName, account, token)
 	return &token, nil
 }
 
@@ -203,12 +222,19 @@ type AuthenticatedTransport struct {
 	cache       *TokenCache
 	workspaceID string
 	provider    string
+	account     string
 	base        http.RoundTripper
 }
 
 // NewAuthenticatedTransport creates an http.RoundTripper that injects Nexus auth headers.
 // If base is nil, http.DefaultTransport is used.
 func (c *Client) NewAuthenticatedTransport(cache *TokenCache, workspaceID, provider string, base http.RoundTripper) *AuthenticatedTransport {
+	return c.NewAuthenticatedTransportForAccount(cache, workspaceID, provider, "", base)
+}
+
+// NewAuthenticatedTransportForAccount is NewAuthenticatedTransport for one of
+// the workspace's accounts with the provider ("" for the default account).
+func (c *Client) NewAuthenticatedTransportForAccount(cache *TokenCache, workspaceID, provider, account string, base http.RoundTripper) *AuthenticatedTransport {
 	if base == nil {
 		base = http.DefaultTransport
 	}
@@ -217,6 +243,7 @@ func (c *Client) NewAuthenticatedTransport(cache *TokenCache, workspaceID, provi
 		cache:       cache,
 		workspaceID: workspaceID,
 		provider:    provider,
+		account:     account,
 		base:        base,
 	}
 }
@@ -225,7 +252,7 @@ func (c *Client) NewAuthenticatedTransport(cache *TokenCache, workspaceID, provi
 // It resolves a valid token and injects the correct auth header based on the
 // broker's strategy (OAuth2 → Authorization: Bearer, API key → X-API-Key, etc.).
 func (t *AuthenticatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	token, err := t.client.GetCachedToken(req.Context(), t.cache, t.workspaceID, t.provider)
+	token, err := t.client.GetCachedTokenForAccount(req.Context(), t.cache, t.workspaceID, t.provider, t.account)
 	if err != nil {
 		return nil, fmt.Errorf("nexus-sdk: failed to resolve token: %w", err)
 	}
@@ -247,8 +274,14 @@ func (t *AuthenticatedTransport) RoundTrip(req *http.Request) (*http.Response, e
 //	httpClient := nexusClient.AuthenticatedHTTPClient(cache, "ws-001", "github")
 //	resp, err := httpClient.Get("https://api.github.com/user/repos")
 func (c *Client) AuthenticatedHTTPClient(cache *TokenCache, workspaceID, provider string) *http.Client {
+	return c.AuthenticatedHTTPClientForAccount(cache, workspaceID, provider, "")
+}
+
+// AuthenticatedHTTPClientForAccount is AuthenticatedHTTPClient for one of the
+// workspace's accounts with the provider ("" for the default account).
+func (c *Client) AuthenticatedHTTPClientForAccount(cache *TokenCache, workspaceID, provider, account string) *http.Client {
 	return &http.Client{
-		Transport: c.NewAuthenticatedTransport(cache, workspaceID, provider, nil),
+		Transport: c.NewAuthenticatedTransportForAccount(cache, workspaceID, provider, account, nil),
 		Timeout:   30 * time.Second,
 	}
 }

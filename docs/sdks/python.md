@@ -141,6 +141,26 @@ client.clear_token(cache, 'workspace-123', 'github')
 # Forces the next get_cached_token() call to fetch fresh
 ```
 
+## Several Accounts per Provider
+
+A workspace can hold more than one account with a provider (see
+[Several Accounts per Provider](../guides/multiple-accounts.md)). Name one by its
+account id, external id or exact label; omit it for the default.
+
+```python
+token = client.get_cached_token(cache, "ws-001", "google", account="ada@home.example")
+status, headers, body = client.authenticated_fetch(cache, "ws-001", "google", url, account="ada@home.example")
+
+accounts = client.list_accounts("ws-001", provider="google")  # default first, never a credential
+client.set_default_account(accounts[1].id, workspace_id="ws-001")
+client.rename_account(accounts[1].id, "Personal", workspace_id="ws-001")
+client.disconnect_account(accounts[1].id, workspace_id="ws-001", reason="no longer used")
+```
+
+`resolve_token`, `get_cached_token`, `clear_token`, `authenticated_fetch` and the
+`TokenCache` methods take an optional `account`. Each account is cached on its own, so
+one account's token is never returned for another.
+
 ## TokenCache
 
 Thread-safe, TTL-aware in-memory cache. Safe to share across threads.

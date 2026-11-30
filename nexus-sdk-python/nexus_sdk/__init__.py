@@ -9,6 +9,9 @@ Provides a synchronous client for both standard app workflows
 from nexus_sdk.client import NexusClient
 from nexus_sdk.token_cache import TokenCache
 from nexus_sdk.types import (
+    Account,
+    AccountConnection,
+    DisconnectAccountResult,
     NexusClientOptions,
     NexusError,
     RequestConnectionInput,
@@ -20,6 +23,9 @@ from nexus_sdk.types import (
 )
 
 __all__ = [
+    "Account",
+    "AccountConnection",
+    "DisconnectAccountResult",
     "NexusClient",
     "TokenCache",
     "NexusClientOptions",
@@ -32,4 +38,4 @@ __all__ = [
     "CachedToken",
 ]
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"

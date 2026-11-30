@@ -27,12 +27,15 @@ class TokenCache:
         self._buffer = buffer_seconds
 
     @staticmethod
-    def _key(workspace_id: str, provider: str) -> str:
-        return f"{workspace_id}:{provider}"
+    def _key(workspace_id: str, provider: str, account: str | None = None) -> str:
+        # Each account has its own entry, so a token for one account is never
+        # handed out for another; without one, the key is what it always was.
+        base = f"{workspace_id}:{provider}"
+        return f"{base}\x00{account}" if account else base
 
-    def get(self, workspace_id: str, provider: str) -> CachedToken | None:
+    def get(self, workspace_id: str, provider: str, account: str | None = None) -> CachedToken | None:
         """Return a cached token if it exists and is not expired."""
-        key = self._key(workspace_id, provider)
+        key = self._key(workspace_id, provider, account)
         with self._lock:
             token = self._entries.get(key)
             if token is None:
@@ -43,14 +46,14 @@ class TokenCache:
                 return None
             return token
 
-    def set(self, workspace_id: str, provider: str, token: CachedToken) -> None:
+    def set(self, workspace_id: str, provider: str, token: CachedToken, account: str | None = None) -> None:
         """Store a token in the cache."""
-        key = self._key(workspace_id, provider)
+        key = self._key(workspace_id, provider, account)
         with self._lock:
             self._entries[key] = token
 
-    def delete(self, workspace_id: str, provider: str) -> None:
+    def delete(self, workspace_id: str, provider: str, account: str | None = None) -> None:
         """Remove a cached token."""
-        key = self._key(workspace_id, provider)
+        key = self._key(workspace_id, provider, account)
         with self._lock:
             self._entries.pop(key, None)
