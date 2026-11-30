@@ -178,56 +178,107 @@ func (r *connectionRepository) GetForHealthCheck(ctx context.Context, limit int)
 	return ptrRows, nil
 }
 
-// Activate attaches the connection to the workspace's default account with the
-// provider and makes it that account's one active connection. In order:
+// Activate attaches the connection to its account and makes it that account's
+// one active connection. In order:
 //
-//  1. Find the default account, creating it if the workspace has none, and lock
-//     its row (FOR UPDATE) so concurrent consents for it run one at a time.
-//  2. Supersede the account's active connection, and any active connection for
-//     the workspace and provider that has no account yet (one from before
-//     accounts existed), as a new consent always has.
-//  3. Activate the new connection on the account.
+//  1. Take a transaction-scoped advisory lock on the workspace and provider, so
+//     concurrent consents for them are applied one after the other.
+//  2. Find the account. Without an identity: the default account, created if
+//     the workspace has none. With one: if earlier names the external id just
+//     learned for the unidentified account, that account takes it; then the
+//     account with this external id is found or created (its label refreshed,
+//     a revoked one brought back), and made the default if there is none.
+//  3. Supersede the account's active connection. Without an identity, also any
+//     active connection for the workspace and provider with no account yet
+//     (one from before accounts existed), as a new consent always has.
+//  4. Activate the new connection on the account.
 //
 // Superseding comes before activating because connections_one_active_per_account
-// is checked statement by statement. The revoked_at guard in step 3 keeps
+// is checked statement by statement. The revoked_at guard in step 4 keeps
 // revocation terminal, as UpdateStatus does.
-func (r *connectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error) {
+func (r *connectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (uuid.UUID, error) {
 	if !inTx(ctx) {
 		var accountID uuid.UUID
 		err := r.InTx(ctx, func(txCtx context.Context) error {
 			var err error
-			accountID, err = r.Activate(txCtx, connectionID, workspaceID, providerID)
+			accountID, err = r.Activate(txCtx, connectionID, workspaceID, providerID, identity, earlier)
 			return err
 		})
 		return accountID, err
 	}
 	q := queryerFromContext(ctx, r.db)
 
-	if _, err := q.ExecContext(ctx, `
-		INSERT INTO provider_accounts (workspace_id, provider_id, is_default)
-		VALUES ($1, $2, TRUE)
-		ON CONFLICT (workspace_id, provider_id) WHERE is_default AND revoked_at IS NULL
-		DO NOTHING`, workspaceID, providerID); err != nil {
-		return uuid.Nil, err
-	}
-	var accountID uuid.UUID
-	if err := q.QueryRowContext(ctx, `
-		SELECT id FROM provider_accounts
-		WHERE workspace_id = $1 AND provider_id = $2 AND is_default AND revoked_at IS NULL
-		FOR UPDATE`, workspaceID, providerID).Scan(&accountID); err != nil {
+	if _, err := q.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('provider_accounts:' || $1 || ':' || $2::text, 0))`,
+		workspaceID, providerID); err != nil {
 		return uuid.Nil, err
 	}
 
-	if _, err := q.ExecContext(ctx, `
-		UPDATE connections
-		SET status = 'superseded', updated_at = NOW()
-		WHERE workspace_id = $1
-		  AND provider_id = $2
-		  AND id != $3
-		  AND status = 'active'
-		  AND (account_id = $4 OR account_id IS NULL)`,
-		workspaceID, providerID, connectionID, accountID); err != nil {
-		return uuid.Nil, err
+	var accountID uuid.UUID
+	if identity == nil || identity.ExternalID == "" {
+		if _, err := q.ExecContext(ctx, `
+			INSERT INTO provider_accounts (workspace_id, provider_id, is_default)
+			VALUES ($1, $2, TRUE)
+			ON CONFLICT (workspace_id, provider_id) WHERE is_default AND revoked_at IS NULL
+			DO NOTHING`, workspaceID, providerID); err != nil {
+			return uuid.Nil, err
+		}
+		if err := q.QueryRowContext(ctx, `
+			SELECT id FROM provider_accounts
+			WHERE workspace_id = $1 AND provider_id = $2 AND is_default AND revoked_at IS NULL`,
+			workspaceID, providerID).Scan(&accountID); err != nil {
+			return uuid.Nil, err
+		}
+		if _, err := q.ExecContext(ctx, `
+			UPDATE connections
+			SET status = 'superseded', updated_at = NOW()
+			WHERE workspace_id = $1
+			  AND provider_id = $2
+			  AND id != $3
+			  AND status = 'active'
+			  AND (account_id = $4 OR account_id IS NULL)`,
+			workspaceID, providerID, connectionID, accountID); err != nil {
+			return uuid.Nil, err
+		}
+	} else {
+		if earlier != nil && earlier.ExternalID != "" {
+			if _, err := q.ExecContext(ctx, `
+				UPDATE provider_accounts SET external_id = $2, updated_at = NOW()
+				WHERE id = $1 AND external_id IS NULL
+				  AND NOT EXISTS (
+				      SELECT 1 FROM provider_accounts other
+				      WHERE other.workspace_id = $3 AND other.provider_id = $4 AND other.external_id = $2
+				  )`, earlier.AccountID, earlier.ExternalID, workspaceID, providerID); err != nil {
+				return uuid.Nil, err
+			}
+		}
+		if err := q.QueryRowContext(ctx, `
+			INSERT INTO provider_accounts (workspace_id, provider_id, external_id, label)
+			VALUES ($1, $2, $3, NULLIF($4, ''))
+			ON CONFLICT (workspace_id, provider_id, external_id) DO UPDATE
+			SET label = COALESCE(EXCLUDED.label, provider_accounts.label),
+			    revoked_at = NULL,
+			    updated_at = NOW()
+			RETURNING id`, workspaceID, providerID, identity.ExternalID, identity.Label).Scan(&accountID); err != nil {
+			return uuid.Nil, err
+		}
+		if _, err := q.ExecContext(ctx, `
+			UPDATE provider_accounts SET is_default = TRUE, updated_at = NOW()
+			WHERE id = $1
+			  AND NOT EXISTS (
+			      SELECT 1 FROM provider_accounts other
+			      WHERE other.workspace_id = $2 AND other.provider_id = $3
+			        AND other.is_default AND other.revoked_at IS NULL AND other.id != $1
+			  )`, accountID, workspaceID, providerID); err != nil {
+			return uuid.Nil, err
+		}
+		if _, err := q.ExecContext(ctx, `
+			UPDATE connections
+			SET status = 'superseded', updated_at = NOW()
+			WHERE account_id = $1 AND id != $2 AND status = 'active'`,
+			accountID, connectionID); err != nil {
+			return uuid.Nil, err
+		}
 	}
 
 	if _, err := q.ExecContext(ctx, `
@@ -237,6 +288,24 @@ func (r *connectionRepository) Activate(ctx context.Context, connectionID uuid.U
 		return uuid.Nil, err
 	}
 	return accountID, nil
+}
+
+// UnidentifiedAccount finds the workspace's account with the provider whose
+// external id is not known yet, with its active connection.
+func (r *connectionRepository) UnidentifiedAccount(ctx context.Context, workspaceID string, providerID uuid.UUID) (*domain.UnidentifiedAccount, error) {
+	var u domain.UnidentifiedAccount
+	err := r.db.QueryRowContext(ctx, `
+		SELECT a.id, c.id
+		FROM provider_accounts a
+		JOIN connections c ON c.account_id = a.id AND c.status = 'active'
+		WHERE a.workspace_id = $1 AND a.provider_id = $2
+		  AND a.external_id IS NULL AND a.revoked_at IS NULL
+		ORDER BY a.created_at
+		LIMIT 1`, workspaceID, providerID).Scan(&u.AccountID, &u.ConnectionID)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 // UpdateHealthStatus records the result of a health probe. Like UpdateStatus it

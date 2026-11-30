@@ -93,9 +93,14 @@ func (r *ConnectionRepository) ListByWorkspace(ctx context.Context, workspaceID 
 	return r.inner.ListByWorkspace(ctx, workspaceID)
 }
 
-func (r *ConnectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID) (uuid.UUID, error) {
+func (r *ConnectionRepository) Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (uuid.UUID, error) {
 	defer observe("connection", "Activate", time.Now())
-	return r.inner.Activate(ctx, connectionID, workspaceID, providerID)
+	return r.inner.Activate(ctx, connectionID, workspaceID, providerID, identity, earlier)
+}
+
+func (r *ConnectionRepository) UnidentifiedAccount(ctx context.Context, workspaceID string, providerID uuid.UUID) (*domain.UnidentifiedAccount, error) {
+	defer observe("connection", "UnidentifiedAccount", time.Now())
+	return r.inner.UnidentifiedAccount(ctx, workspaceID, providerID)
 }
 
 func (r *ConnectionRepository) MarkRevoked(ctx context.Context, id uuid.UUID, reason string, revokedAt time.Time, providerRevoked bool) (int64, error) {

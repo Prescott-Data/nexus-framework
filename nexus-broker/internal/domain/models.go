@@ -33,6 +33,28 @@ type ConnectionWithProvider struct {
 	ProviderParams   *json.RawMessage
 }
 
+// AccountIdentity is which account at the provider a credential belongs to
+// (#130): the provider's own stable id for it, and what a person reads.
+type AccountIdentity struct {
+	ExternalID string
+	Label      string
+}
+
+// UnidentifiedAccount is a workspace's account with a provider whose external
+// id the broker does not know yet (every account from before identities), with
+// its active connection.
+type UnidentifiedAccount struct {
+	AccountID    uuid.UUID
+	ConnectionID uuid.UUID
+}
+
+// IdentifiedAccount names the external id the broker learned for an
+// UnidentifiedAccount, from that account's own credential.
+type IdentifiedAccount struct {
+	AccountID  uuid.UUID
+	ExternalID string
+}
+
 // ConnectionSummary is a lightweight view of a connection for frontend listing.
 // It deliberately omits credentials and internal fields.
 type ConnectionSummary struct {

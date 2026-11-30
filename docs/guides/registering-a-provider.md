@@ -254,6 +254,7 @@ curl -s -X POST https://your-gateway.example.com/v1/providers \
 | `auth_url` | string | Authorization endpoint — required when `enable_discovery: false` |
 | `token_url` | string | Token endpoint — required when `enable_discovery: false` |
 | `api_base_url` | string | Provider API root URL |
+| `user_info_endpoint` | string | An endpoint that answers for the credential: used by health checks, credential validation and `params.identity` |
 | `enable_discovery` | boolean | Fetch endpoints from OIDC discovery document |
 | `scopes` | array | Default scopes to request during the OAuth handshake |
 | `saml_idp_entity_id` | string | SAML IdP entity ID |
@@ -283,6 +284,36 @@ provider whose token endpoint deviates from the spec (e.g. Notion) need this
 option; leave it unset to keep the standard form-encoded behaviour. This is a
 broker-internal setting and is never forwarded to the provider's
 authorization URL.
+
+### Telling accounts apart
+
+A workspace can connect more than one account with one provider (a work and a
+personal Google account). For the broker to tell them apart, the provider
+declares how it learns which account a consent was for, in `params.identity`.
+Without it, every consent for the provider lands on the workspace's default
+account and replaces its connection, as it always has.
+
+| Source | Reads | Example |
+|---|---|---|
+| `id_token` | The OIDC `id_token` from the token exchange. Needs `openid` among the requested scopes (the broker only uses an id_token it verified). `external_id` defaults to `sub`, `label` to `email`. | Google: `{"identity": {"source": "id_token"}}` with scopes including `openid email` |
+| `id_token` with a tenant | As above, with the tenant folded into the id | Microsoft Entra: `{"identity": {"source": "id_token", "external_id": "oid", "tenant": "tid"}}` |
+| `userinfo` | `GET user_info_endpoint` with the new credential, then the named fields (dotted paths) | GitHub: `{"identity": {"source": "userinfo", "external_id": "id", "label": "login"}}` with `user_info_endpoint: /user` |
+| `userinfo` with a tenant | As above | Slack: `{"identity": {"source": "userinfo", "external_id": "user_id", "tenant": "team_id", "label": "user"}}` with `user_info_endpoint: https://slack.com/api/auth.test` |
+
+`external_id` must be the provider's stable id for the account, never an email
+address or handle, which can change hands. `label` is only what a person reads.
+`tenant` matters for providers whose accounts live inside separate
+organisations: one person in two Slack workspaces is two accounts.
+
+When a consent completes, the broker finds the account with that id, or creates
+it, and replaces only that account's previous connection. A new account becomes
+the workspace's default for the provider only if it has none. If the broker
+can't learn the identity (the user-info call fails, no id_token), the consent
+lands as it would with nothing declared. The first time a provider with an
+identity meets a workspace whose account predates identities, the broker
+identifies that account from its own credential, so reconnecting it doesn't add
+a second account; if it can't, the new account is added beside it and nothing
+is replaced.
 
 ---
 

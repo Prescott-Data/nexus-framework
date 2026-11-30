@@ -117,6 +117,9 @@ func TestSOC2_CC61_EncryptionAtRest(t *testing.T) {
 	// Activation: the workspace's default account with the provider, locked, then
 	// the account's previous connection superseded and this one made active.
 	accountID := uuid.New()
+	mock.ExpectExec("SELECT pg_advisory_xact_lock").
+		WithArgs("ws-test", providerID).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("INSERT INTO provider_accounts").
 		WithArgs("ws-test", providerID).
 		WillReturnResult(sqlmock.NewResult(1, 1))
