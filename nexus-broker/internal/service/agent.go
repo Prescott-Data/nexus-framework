@@ -282,7 +282,7 @@ func (s *agentService) resolveSessionConnection(ctx context.Context, req AgentSe
 		return nil, ErrBadRequest("missing_connection_selector", "provide connection_id or both workspace_id and provider_name")
 	}
 
-	conn, err := s.connRepo.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName)
+	conn, err := s.connRepo.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName, "")
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound("connection_not_found", "Active connection not found for workspace and provider")

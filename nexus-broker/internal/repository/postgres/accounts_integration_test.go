@@ -23,6 +23,7 @@ import (
 
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/migrate"
+	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/repository"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -532,5 +533,197 @@ func TestAccountsConcurrentConsentsForTwoIdentities(t *testing.T) {
 	if accounts != 2 || active != 2 || defaults != 1 {
 		t.Errorf("after %d concurrent consents for two identities: %d accounts, %d active, %d defaults; want 2, 2, 1",
 			len(jobs), accounts, active, defaults)
+	}
+}
+
+// --- Resolve, list, default, disconnect (#130 step 3) -------------------------------
+
+func providerName(t *testing.T, db *sqlx.DB, id uuid.UUID) string {
+	t.Helper()
+	var name string
+	if err := db.QueryRow(`SELECT name FROM provider_profiles WHERE id = $1`, id).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func resolveID(t *testing.T, repo *connectionRepository, name, account string) (uuid.UUID, error) {
+	t.Helper()
+	conn, err := repo.GetActiveByWorkspaceAndProvider(context.Background(), "ws", name, account)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return conn.ID, nil
+}
+
+func TestAccountsResolveReturnsTheDefaultNotTheNewest(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+	name := providerName(t, db, p)
+
+	connA, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "a@example.test"}, nil)
+	connB, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b", Label: "b@example.test"}, nil)
+
+	if got, err := resolveID(t, repo, name, ""); err != nil || got != connA {
+		t.Errorf("resolve without account: got %s, %v; want the default account's connection %s (not the newer %s)", got, err, connA, connB)
+	}
+	for _, by := range []string{accB.String(), "sub-b", "b@example.test"} {
+		if got, err := resolveID(t, repo, name, by); err != nil || got != connB {
+			t.Errorf("resolve account=%q: got %s, %v; want %s", by, got, err, connB)
+		}
+	}
+	if _, err := resolveID(t, repo, name, "nobody@example.test"); err != sql.ErrNoRows {
+		t.Errorf("resolve an unknown account: got %v, want sql.ErrNoRows", err)
+	}
+
+	// Moving the default moves what resolve returns.
+	if err := repo.SetDefaultAccount(context.Background(), accB); err != nil {
+		t.Fatalf("SetDefaultAccount: %v", err)
+	}
+	if got, _ := resolveID(t, repo, name, ""); got != connB {
+		t.Errorf("after making B the default: got %s, want %s", got, connB)
+	}
+	if _, _, isDefault := account(t, db, accA); isDefault {
+		t.Error("A is still marked default")
+	}
+}
+
+func TestAccountsResolveFallsBackToTheNewest(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+	name := providerName(t, db, p)
+
+	// Before accounts: only unattached connections; the newest wins, as before.
+	seedConnection(t, db, "ws", p, "active", "2 days")
+	newest := seedConnection(t, db, "ws", p, "active", "1 day")
+	if got, err := resolveID(t, repo, name, ""); err != nil || got != newest {
+		t.Errorf("unattached connections: got %s, %v; want the newest %s", got, err, newest)
+	}
+
+	// A default with no active connection: the newest other account's.
+	db2, _ := freshDB(t, false)
+	repo2 := &connectionRepository{db: db2}
+	p2 := seedProvider(t, db2)
+	name2 := providerName(t, db2, p2)
+	connA, _ := activate(t, repo2, db2, p2, &domain.AccountIdentity{ExternalID: "sub-a"}, nil)
+	connB, _ := activate(t, repo2, db2, p2, &domain.AccountIdentity{ExternalID: "sub-b"}, nil)
+	if _, err := db2.Exec(`UPDATE connections SET status = 'revoked', revoked_at = NOW() WHERE id = $1`, connA); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveID(t, repo2, name2, ""); err != nil || got != connB {
+		t.Errorf("default without an active connection: got %s, %v; want %s", got, err, connB)
+	}
+}
+
+func TestAccountsResolveRefusesAnAmbiguousLabel(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+	name := providerName(t, db, p)
+
+	_, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "shared"}, nil)
+	connB, _ := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b", Label: "shared"}, nil)
+
+	if _, err := resolveID(t, repo, name, "shared"); err != repository.ErrAccountAmbiguous {
+		t.Errorf("a label two accounts share: got %v, want ErrAccountAmbiguous", err)
+	}
+	if got, err := resolveID(t, repo, name, "sub-b"); err != nil || got != connB {
+		t.Errorf("the external id still names one: got %s, %v", got, err)
+	}
+	// A disconnected account no longer matches, so the label is unambiguous again.
+	if err := repo.MarkAccountRevoked(context.Background(), accA); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveID(t, repo, name, "shared"); err != nil || got != connB {
+		t.Errorf("after disconnecting A: got %s, %v; want %s", got, err, connB)
+	}
+}
+
+func TestAccountsListShowsEachAccountWithItsConnection(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+	other := seedProvider(t, db)
+	name := providerName(t, db, p)
+
+	connA, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a", Label: "a@example.test"}, nil)
+	_, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b"}, nil)
+	activate(t, repo, db, other, nil, nil)
+	revoked, _ := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-c"}, nil)
+	var accC uuid.UUID
+	_ = db.QueryRow(`SELECT account_id FROM connections WHERE id = $1`, revoked).Scan(&accC)
+	if err := repo.MarkAccountRevoked(context.Background(), accC); err != nil {
+		t.Fatal(err)
+	}
+
+	accounts, err := repo.ListAccounts(context.Background(), "ws", name)
+	if err != nil {
+		t.Fatalf("ListAccounts: %v", err)
+	}
+	if len(accounts) != 2 {
+		t.Fatalf("accounts for the provider: got %d, want 2 (the disconnected one left out)", len(accounts))
+	}
+	first := accounts[0]
+	if first.ID != accA || !first.IsDefault || first.Label == nil || *first.Label != "a@example.test" {
+		t.Errorf("first: got %+v, want A, default, labelled", first)
+	}
+	if first.Connection == nil || first.Connection.ID != connA || first.Connection.Status != "active" {
+		t.Errorf("A's connection: got %+v", first.Connection)
+	}
+	if accounts[1].ID != accB || accounts[1].IsDefault {
+		t.Errorf("second: got %+v, want B, not default", accounts[1])
+	}
+	all, _ := repo.ListAccounts(context.Background(), "ws", "")
+	if len(all) != 3 {
+		t.Errorf("every provider: got %d accounts, want 3", len(all))
+	}
+
+	// Listings of connections name each one's account.
+	summaries, err := repo.ListByWorkspace(context.Background(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range summaries {
+		if s.ID == connA && (s.AccountID == nil || *s.AccountID != accA || s.AccountLabel == nil || *s.AccountLabel != "a@example.test") {
+			t.Errorf("connection summary: got account %v %v", s.AccountID, s.AccountLabel)
+		}
+	}
+}
+
+func TestAccountsDefaultAndLabelOnlyOnAccountsInUse(t *testing.T) {
+	db, _ := freshDB(t, false)
+	repo := &connectionRepository{db: db}
+	p := seedProvider(t, db)
+
+	_, accA := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-a"}, nil)
+	connB, accB := activate(t, repo, db, p, &domain.AccountIdentity{ExternalID: "sub-b"}, nil)
+
+	if err := repo.SetAccountLabel(context.Background(), accB, "work"); err != nil {
+		t.Fatal(err)
+	}
+	if _, label, _ := account(t, db, accB); label.String != "work" {
+		t.Errorf("label: got %q", label.String)
+	}
+	ids, err := repo.AccountConnectionIDs(context.Background(), accB)
+	if err != nil || len(ids) != 1 || ids[0] != connB {
+		t.Errorf("AccountConnectionIDs: got %v, %v", ids, err)
+	}
+	if err := repo.MarkAccountRevoked(context.Background(), accB); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetDefaultAccount(context.Background(), accB); err != sql.ErrNoRows {
+		t.Errorf("making a disconnected account the default: got %v, want sql.ErrNoRows", err)
+	}
+	if err := repo.SetAccountLabel(context.Background(), accB, "x"); err != sql.ErrNoRows {
+		t.Errorf("labelling a disconnected account: got %v, want sql.ErrNoRows", err)
+	}
+	if _, _, isDefault := account(t, db, accA); !isDefault {
+		t.Error("A lost the default")
+	}
+	got, err := repo.GetAccount(context.Background(), accB)
+	if err != nil || got.RevokedAt == nil || got.IsDefault {
+		t.Errorf("GetAccount of a disconnected account: got %+v, %v", got, err)
 	}
 }

@@ -74,8 +74,8 @@ func (m *MockConnectionRepository) CountByStatus(ctx context.Context) (map[strin
 	return nil, args.Error(1)
 }
 
-func (m *MockConnectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (*domain.ConnectionWithProvider, error) {
-	args := m.Called(ctx, workspaceID, providerName)
+func (m *MockConnectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (*domain.ConnectionWithProvider, error) {
+	args := m.Called(ctx, workspaceID, providerName, account)
 	if args.Get(0) != nil {
 		return args.Get(0).(*domain.ConnectionWithProvider), args.Error(1)
 	}
@@ -1296,4 +1296,40 @@ func testSAMLConnectionCertificatePEM(t *testing.T) string {
 		t.Fatalf("create cert: %v", err)
 	}
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func (m *MockConnectionRepository) ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error) {
+	args := m.Called(ctx, workspaceID, providerName)
+	if a, ok := args.Get(0).([]domain.AccountSummary); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionRepository) GetAccount(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	args := m.Called(ctx, id)
+	if a, ok := args.Get(0).(*domain.Account); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionRepository) SetDefaultAccount(ctx context.Context, id uuid.UUID) error {
+	return m.Called(ctx, id).Error(0)
+}
+
+func (m *MockConnectionRepository) SetAccountLabel(ctx context.Context, id uuid.UUID, label string) error {
+	return m.Called(ctx, id, label).Error(0)
+}
+
+func (m *MockConnectionRepository) AccountConnectionIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	args := m.Called(ctx, id)
+	if a, ok := args.Get(0).([]uuid.UUID); ok {
+		return a, args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockConnectionRepository) MarkAccountRevoked(ctx context.Context, id uuid.UUID) error {
+	return m.Called(ctx, id).Error(0)
 }

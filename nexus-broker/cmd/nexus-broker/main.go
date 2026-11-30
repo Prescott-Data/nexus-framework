@@ -161,6 +161,10 @@ func main() {
 	log.Printf("Subject binding: %s", cfg.SubjectBinding)
 	auditHandler := handlers.NewAuditHandler(db)
 	connectionsHandler := handlers.NewConnectionsHandler(connSvc, handlers.WithConnectionsAudit(auditSvc))
+	accountsHandler := handlers.NewAccountsHandler(connSvc,
+		handlers.WithAccountsAudit(auditSvc),
+		handlers.WithAccountsSubjectBinding(cfg.SubjectBinding),
+	)
 	var agentOptions []service.AgentServiceOption
 	if cfg.BackendAuthURL != "" {
 		agentOptions = append(agentOptions, service.WithUserContextVerifier(service.NewBackendUserContextVerifier(cfg.BackendAuthURL)))
@@ -212,6 +216,9 @@ func main() {
 	})
 	protected.Post("/auth/consent-spec", consentHandler.GetSpec)
 	protected.Get("/connections", connectionsHandler.List)
+	protected.Get("/accounts", accountsHandler.List)
+	protected.Patch("/accounts/{accountID}", accountsHandler.Update)
+	protected.Delete("/accounts/{accountID}", accountsHandler.Revoke)
 	protected.Delete("/connections/{connectionID}", connectionsHandler.Revoke)
 	protected.Get("/connections/resolve", callbackHandler.ResolveToken)
 	protected.Get("/connections/{connectionID}/token", callbackHandler.GetToken)

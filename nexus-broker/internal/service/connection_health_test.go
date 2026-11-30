@@ -128,8 +128,8 @@ func (m *MockConnectionService) GetToken(ctx context.Context, connectionID uuid.
 	return nil, args.String(1), args.Error(2)
 }
 
-func (m *MockConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (map[string]interface{}, string, error) {
-	args := m.Called(ctx, workspaceID, providerName)
+func (m *MockConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (map[string]interface{}, string, error) {
+	args := m.Called(ctx, workspaceID, providerName, account)
 	if args.Get(0) != nil {
 		return args.Get(0).(map[string]interface{}), args.String(1), args.Error(2)
 	}
@@ -496,4 +496,21 @@ func TestConnectionHealthWorker_OAuth2_NetworkError_MarksDegraded(t *testing.T) 
 	mockRepo.AssertExpectations(t)
 	mockSvc.AssertExpectations(t)
 	mockRepo.AssertNotCalled(t, "UpdateStatus", mock.Anything, connID, "expired")
+}
+
+// The account operations are not exercised through this fake.
+func (m *MockConnectionService) ListAccounts(context.Context, string, string) ([]domain.AccountSummary, error) {
+	return nil, nil
+}
+
+func (m *MockConnectionService) GetAccount(context.Context, uuid.UUID, string) (*domain.Account, error) {
+	return nil, nil
+}
+
+func (m *MockConnectionService) UpdateAccount(context.Context, service.UpdateAccountRequest) (*domain.Account, error) {
+	return nil, nil
+}
+
+func (m *MockConnectionService) RevokeAccount(context.Context, service.RevokeAccountRequest) (*service.RevokeAccountResult, error) {
+	return nil, nil
 }

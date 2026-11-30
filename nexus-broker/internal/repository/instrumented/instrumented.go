@@ -73,9 +73,39 @@ func (r *ConnectionRepository) CountByStatus(ctx context.Context) (map[string]in
 	return r.inner.CountByStatus(ctx)
 }
 
-func (r *ConnectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (*domain.ConnectionWithProvider, error) {
+func (r *ConnectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (*domain.ConnectionWithProvider, error) {
 	defer observe("connection", "GetActiveByWorkspaceAndProvider", time.Now())
-	return r.inner.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName)
+	return r.inner.GetActiveByWorkspaceAndProvider(ctx, workspaceID, providerName, account)
+}
+
+func (r *ConnectionRepository) ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error) {
+	defer observe("connection", "ListAccounts", time.Now())
+	return r.inner.ListAccounts(ctx, workspaceID, providerName)
+}
+
+func (r *ConnectionRepository) GetAccount(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	defer observe("connection", "GetAccount", time.Now())
+	return r.inner.GetAccount(ctx, id)
+}
+
+func (r *ConnectionRepository) SetDefaultAccount(ctx context.Context, id uuid.UUID) error {
+	defer observe("connection", "SetDefaultAccount", time.Now())
+	return r.inner.SetDefaultAccount(ctx, id)
+}
+
+func (r *ConnectionRepository) SetAccountLabel(ctx context.Context, id uuid.UUID, label string) error {
+	defer observe("connection", "SetAccountLabel", time.Now())
+	return r.inner.SetAccountLabel(ctx, id, label)
+}
+
+func (r *ConnectionRepository) AccountConnectionIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	defer observe("connection", "AccountConnectionIDs", time.Now())
+	return r.inner.AccountConnectionIDs(ctx, id)
+}
+
+func (r *ConnectionRepository) MarkAccountRevoked(ctx context.Context, id uuid.UUID) error {
+	defer observe("connection", "MarkAccountRevoked", time.Now())
+	return r.inner.MarkAccountRevoked(ctx, id)
 }
 
 func (r *ConnectionRepository) GetForHealthCheck(ctx context.Context, limit int) ([]*domain.ConnectionWithProvider, error) {

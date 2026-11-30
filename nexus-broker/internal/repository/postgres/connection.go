@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
@@ -74,24 +75,215 @@ func (r *connectionRepository) GetWithProvider(ctx context.Context, id uuid.UUID
 	return &conn, nil
 }
 
-func (r *connectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (*domain.ConnectionWithProvider, error) {
-	var conn domain.ConnectionWithProvider
-	err := r.db.QueryRowContext(ctx, `
-		SELECT c.id, c.workspace_id, c.provider_id, c.status, c.scopes, c.return_url,
-		       p.name, p.auth_type, COALESCE(p.auth_header, ''), COALESCE(p.api_base_url, ''), COALESCE(p.user_info_endpoint, ''), p.params,
-		       COALESCE(c.health_status, 'unknown')
+// connectionWithProviderCols is what GetWithProvider and resolve read.
+const connectionWithProviderCols = `
+		c.id, c.workspace_id, c.provider_id, c.status, c.scopes, c.return_url,
+		p.name, p.auth_type, COALESCE(p.auth_header, ''), COALESCE(p.api_base_url, ''), COALESCE(p.user_info_endpoint, ''), p.params,
+		COALESCE(c.health_status, 'unknown')`
+
+func scanConnectionWithProvider(row interface{ Scan(...interface{}) error }, conn *domain.ConnectionWithProvider, extra ...interface{}) error {
+	dest := []interface{}{&conn.ID, &conn.WorkspaceID, &conn.ProviderID, &conn.Status, pq.Array(&conn.Scopes), &conn.ReturnURL,
+		&conn.ProviderName, &conn.AuthType, &conn.AuthHeader, &conn.APIBaseURL, &conn.UserInfoEndpoint, &conn.ProviderParams,
+		&conn.HealthStatus}
+	return row.Scan(append(dest, extra...)...)
+}
+
+// GetActiveByWorkspaceAndProvider: see the interface. Without an account, the
+// default account's active connection sorts first; a connection with no
+// account, or a workspace with no default, falls back to the newest, so a
+// workspace with one connection per provider resolves exactly as before.
+func (r *connectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (*domain.ConnectionWithProvider, error) {
+	if account == "" {
+		var conn domain.ConnectionWithProvider
+		err := scanConnectionWithProvider(r.db.QueryRowContext(ctx, `
+			SELECT`+connectionWithProviderCols+`
+			FROM connections c
+			JOIN provider_profiles p ON p.id = c.provider_id
+			LEFT JOIN provider_accounts a ON a.id = c.account_id
+			WHERE c.workspace_id = $1 AND p.name = $2 AND c.status = 'active'
+			ORDER BY COALESCE(a.is_default AND a.revoked_at IS NULL, FALSE) DESC, c.updated_at DESC
+			LIMIT 1`, workspaceID, providerName), &conn)
+		if err != nil {
+			return nil, err
+		}
+		return &conn, nil
+	}
+
+	// The account by id beats the account by external id beats the account by
+	// label. Two rows are read so a label shared by two accounts is reported
+	// rather than one of them picked.
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT`+connectionWithProviderCols+`, a.id,
+		       CASE WHEN a.id::text = $3 THEN 0 WHEN a.external_id = $3 THEN 1 ELSE 2 END AS rank
 		FROM connections c
 		JOIN provider_profiles p ON p.id = c.provider_id
+		JOIN provider_accounts a ON a.id = c.account_id
 		WHERE c.workspace_id = $1 AND p.name = $2 AND c.status = 'active'
-		ORDER BY c.updated_at DESC
-		LIMIT 1`, workspaceID, providerName).
-		Scan(&conn.ID, &conn.WorkspaceID, &conn.ProviderID, &conn.Status, pq.Array(&conn.Scopes), &conn.ReturnURL,
-			&conn.ProviderName, &conn.AuthType, &conn.AuthHeader, &conn.APIBaseURL, &conn.UserInfoEndpoint, &conn.ProviderParams,
-			&conn.HealthStatus)
+		  AND a.revoked_at IS NULL
+		  AND (a.id::text = $3 OR a.external_id = $3 OR a.label = $3)
+		ORDER BY rank, c.updated_at DESC
+		LIMIT 2`, workspaceID, providerName, account)
 	if err != nil {
 		return nil, err
 	}
-	return &conn, nil
+	defer rows.Close()
+	type match struct {
+		conn    domain.ConnectionWithProvider
+		account uuid.UUID
+		rank    int
+	}
+	var found []match
+	for rows.Next() {
+		var m match
+		if err := scanConnectionWithProvider(rows, &m.conn, &m.account, &m.rank); err != nil {
+			return nil, err
+		}
+		found = append(found, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	switch {
+	case len(found) == 0:
+		return nil, sql.ErrNoRows
+	case len(found) == 2 && found[0].rank == 2 && found[1].rank == 2 && found[0].account != found[1].account:
+		return nil, repository.ErrAccountAmbiguous
+	}
+	return &found[0].conn, nil
+}
+
+const accountCols = `a.id, a.workspace_id, a.provider_id, p.name, a.external_id, a.label, a.is_default, a.created_at, a.revoked_at`
+
+func scanAccount(row interface{ Scan(...interface{}) error }, a *domain.Account, extra ...interface{}) error {
+	dest := []interface{}{&a.ID, &a.WorkspaceID, &a.ProviderID, &a.ProviderName, &a.ExternalID, &a.Label, &a.IsDefault, &a.CreatedAt, &a.RevokedAt}
+	return row.Scan(append(dest, extra...)...)
+}
+
+func (r *connectionRepository) ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT `+accountCols+`,
+		       c.id, c.status, c.scopes, COALESCE(c.health_status, 'unknown'), c.updated_at
+		FROM provider_accounts a
+		JOIN provider_profiles p ON p.id = a.provider_id AND p.deleted_at IS NULL
+		LEFT JOIN connections c ON c.account_id = a.id AND c.status = 'active'
+		WHERE a.workspace_id = $1 AND a.revoked_at IS NULL
+		  AND ($2 = '' OR p.name = $2)
+		ORDER BY p.name, a.is_default DESC, a.created_at`, workspaceID, providerName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	accounts := []domain.AccountSummary{}
+	for rows.Next() {
+		var a domain.Account
+		var connID uuid.NullUUID
+		var status, health sql.NullString
+		var scopes []string
+		var updated sql.NullTime
+		if err := scanAccount(rows, &a, &connID, &status, pq.Array(&scopes), &health, &updated); err != nil {
+			return nil, err
+		}
+		summary := domain.AccountSummary{
+			ID: a.ID, ProviderID: a.ProviderID, ProviderName: a.ProviderName,
+			ExternalID: a.ExternalID, Label: a.Label, IsDefault: a.IsDefault, CreatedAt: a.CreatedAt,
+		}
+		if connID.Valid {
+			if scopes == nil {
+				scopes = []string{}
+			}
+			summary.Connection = &domain.AccountConnection{
+				ID: connID.UUID, Status: status.String, Scopes: scopes, HealthStatus: health.String, UpdatedAt: updated.Time,
+			}
+		}
+		accounts = append(accounts, summary)
+	}
+	return accounts, rows.Err()
+}
+
+func (r *connectionRepository) GetAccount(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	var a domain.Account
+	if err := scanAccount(r.db.QueryRowContext(ctx, `
+		SELECT `+accountCols+`
+		FROM provider_accounts a JOIN provider_profiles p ON p.id = a.provider_id
+		WHERE a.id = $1`, id), &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// SetDefaultAccount takes the same advisory lock as Activate, so a consent that
+// would make a new account the default can't race it.
+func (r *connectionRepository) SetDefaultAccount(ctx context.Context, id uuid.UUID) error {
+	if !inTx(ctx) {
+		return r.InTx(ctx, func(txCtx context.Context) error { return r.SetDefaultAccount(txCtx, id) })
+	}
+	q := queryerFromContext(ctx, r.db)
+	var workspaceID string
+	var providerID uuid.UUID
+	if err := q.QueryRowContext(ctx, `
+		SELECT workspace_id, provider_id FROM provider_accounts WHERE id = $1 AND revoked_at IS NULL`, id).
+		Scan(&workspaceID, &providerID); err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('provider_accounts:' || $1 || ':' || $2::text, 0))`,
+		workspaceID, providerID); err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx, `
+		UPDATE provider_accounts SET is_default = FALSE, updated_at = NOW()
+		WHERE workspace_id = $1 AND provider_id = $2 AND is_default AND id != $3`,
+		workspaceID, providerID, id); err != nil {
+		return err
+	}
+	res, err := q.ExecContext(ctx, `
+		UPDATE provider_accounts SET is_default = TRUE, updated_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (r *connectionRepository) SetAccountLabel(ctx context.Context, id uuid.UUID, label string) error {
+	res, err := execerFromContext(ctx, r.db).ExecContext(ctx, `
+		UPDATE provider_accounts SET label = NULLIF($2, ''), updated_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL`, id, label)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (r *connectionRepository) AccountConnectionIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id FROM connections WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var cid uuid.UUID
+		if err := rows.Scan(&cid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, cid)
+	}
+	return ids, rows.Err()
+}
+
+func (r *connectionRepository) MarkAccountRevoked(ctx context.Context, id uuid.UUID) error {
+	_, err := execerFromContext(ctx, r.db).ExecContext(ctx, `
+		UPDATE provider_accounts SET revoked_at = NOW(), is_default = FALSE, updated_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL`, id)
+	return err
 }
 
 func (r *connectionRepository) GetReturnURL(ctx context.Context, id uuid.UUID) (string, error) {
@@ -367,9 +559,10 @@ func (r *connectionRepository) ListByWorkspace(ctx context.Context, workspaceID 
 	query := `
 		SELECT c.id, c.provider_id, p.name, p.auth_type, c.status, c.scopes,
 		       COALESCE(c.health_status, 'unknown'), c.last_health_check_at, c.revoked_at,
-		       c.created_at, c.updated_at
+		       c.created_at, c.updated_at, c.account_id, a.label
 		FROM connections c
 		JOIN provider_profiles p ON c.provider_id = p.id AND p.deleted_at IS NULL
+		LEFT JOIN provider_accounts a ON a.id = c.account_id
 		WHERE c.workspace_id = $1 AND c.status != 'pending'
 		ORDER BY c.updated_at DESC
 	`
@@ -386,7 +579,7 @@ func (r *connectionRepository) ListByWorkspace(ctx context.Context, workspaceID 
 		err := rows.Scan(
 			&s.ID, &s.ProviderID, &s.ProviderName, &s.AuthType, &s.Status, pq.Array(&s.Scopes),
 			&s.HealthStatus, &s.LastHealthCheckAt, &s.RevokedAt,
-			&s.CreatedAt, &s.UpdatedAt,
+			&s.CreatedAt, &s.UpdatedAt, &s.AccountID, &s.AccountLabel,
 		)
 		if err != nil {
 			return nil, err

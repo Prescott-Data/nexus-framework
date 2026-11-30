@@ -14,6 +14,10 @@ import (
 // write a new one back into its place.
 var ErrConnectionRevoked = errors.New("connection has been revoked")
 
+// ErrAccountAmbiguous is returned when an account named by its label matches
+// more than one of the workspace's accounts with the provider.
+var ErrAccountAmbiguous = errors.New("more than one account has that label")
+
 // ConnectionRepository handles database operations for connections
 type ConnectionRepository interface {
 	Create(ctx context.Context, conn *domain.Connection) error
@@ -22,7 +26,13 @@ type ConnectionRepository interface {
 	GetReturnURL(ctx context.Context, id uuid.UUID) (string, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
 	CountByStatus(ctx context.Context) (map[string]int64, error)
-	GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (*domain.ConnectionWithProvider, error)
+	// GetActiveByWorkspaceAndProvider returns the active connection resolve hands
+	// out. With account empty: the default account's, or, when the default has
+	// none (or the workspace has no default), the most recently updated active
+	// connection, as before accounts. With account set: the active connection of
+	// the account it names, by id, external id or exact label, in that order of
+	// precedence; ErrAccountAmbiguous when a label names two accounts.
+	GetActiveByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (*domain.ConnectionWithProvider, error)
 	GetForHealthCheck(ctx context.Context, limit int) ([]*domain.ConnectionWithProvider, error)
 	UpdateHealthStatus(ctx context.Context, id uuid.UUID, status string) error
 	ListByWorkspace(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
@@ -44,6 +54,23 @@ type ConnectionRepository interface {
 	// (a transaction-scoped advisory lock). Call it inside the transaction that
 	// stores the connection's credential.
 	Activate(ctx context.Context, connectionID uuid.UUID, workspaceID string, providerID uuid.UUID, identity *domain.AccountIdentity, earlier *domain.IdentifiedAccount) (uuid.UUID, error)
+	// ListAccounts lists the workspace's accounts in use (not revoked), with
+	// each one's active connection, for one provider or, with providerName
+	// empty, every provider.
+	ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error)
+	// GetAccount returns an account, revoked or not, or sql.ErrNoRows.
+	GetAccount(ctx context.Context, id uuid.UUID) (*domain.Account, error)
+	// SetDefaultAccount makes the account its workspace's default for its
+	// provider, and the previous default not. It refuses a revoked account
+	// (sql.ErrNoRows).
+	SetDefaultAccount(ctx context.Context, id uuid.UUID) error
+	// SetAccountLabel changes what a person reads for the account.
+	SetAccountLabel(ctx context.Context, id uuid.UUID, label string) error
+	// AccountConnectionIDs lists the account's connections not yet revoked.
+	AccountConnectionIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
+	// MarkAccountRevoked stamps the account revoked and no longer the default.
+	// Its connections are revoked one by one through the revocation path first.
+	MarkAccountRevoked(ctx context.Context, id uuid.UUID) error
 	// UnidentifiedAccount returns the workspace's account with the provider that
 	// has no external id yet and has an active connection, or sql.ErrNoRows.
 	UnidentifiedAccount(ctx context.Context, workspaceID string, providerID uuid.UUID) (*domain.UnidentifiedAccount, error)

@@ -89,8 +89,8 @@ func (m *MockAgentConnectionService) GetToken(ctx context.Context, connectionID 
 	return nil, args.String(1), args.Error(2)
 }
 
-func (m *MockAgentConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName string) (map[string]interface{}, string, error) {
-	args := m.Called(ctx, workspaceID, providerName)
+func (m *MockAgentConnectionService) GetTokenByWorkspaceAndProvider(ctx context.Context, workspaceID, providerName, account string) (map[string]interface{}, string, error) {
+	args := m.Called(ctx, workspaceID, providerName, account)
 	if args.Get(0) != nil {
 		return args.Get(0).(map[string]interface{}), args.String(1), args.Error(2)
 	}
@@ -186,7 +186,7 @@ func TestAgentService_RequestAgentSession_Success(t *testing.T) {
 		AllowedScopes: []string{"crm:contacts:read", "crm:contacts:write"},
 		Active:        true,
 	}, nil).Once()
-	connRepo.On("GetActiveByWorkspaceAndProvider", mock.Anything, "ws-123", "salesforce").Return(&domain.ConnectionWithProvider{
+	connRepo.On("GetActiveByWorkspaceAndProvider", mock.Anything, "ws-123", "salesforce", "").Return(&domain.ConnectionWithProvider{
 		Connection: domain.Connection{
 			ID:     connID,
 			Status: "active",
@@ -249,7 +249,7 @@ func TestAgentService_RequestAgentSession_RejectsUnallowedScope(t *testing.T) {
 	assert.True(t, errors.As(err, &svcErr))
 	assert.Equal(t, "scope_not_allowed", svcErr.Code)
 	assert.Equal(t, 403, svcErr.HTTPStatus)
-	connRepo.AssertNotCalled(t, "GetActiveByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything)
+	connRepo.AssertNotCalled(t, "GetActiveByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	connSvc.AssertNotCalled(t, "GetToken", mock.Anything, mock.Anything)
 }
 
@@ -269,7 +269,7 @@ func TestAgentService_RequestAgentSession_RejectsTTLAboveMax(t *testing.T) {
 	assert.True(t, errors.As(err, &svcErr))
 	assert.Equal(t, "invalid_ttl", svcErr.Code)
 	assert.Equal(t, 400, svcErr.HTTPStatus)
-	connRepo.AssertNotCalled(t, "GetActiveByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything)
+	connRepo.AssertNotCalled(t, "GetActiveByWorkspaceAndProvider", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	connSvc.AssertNotCalled(t, "GetToken", mock.Anything, mock.Anything)
 }
 
@@ -282,7 +282,7 @@ func TestAgentService_RequestAgentSession_RejectsConnectionScopeGap(t *testing.T
 		AllowedScopes: []string{"crm:contacts:delete"},
 		Active:        true,
 	}, nil).Once()
-	connRepo.On("GetActiveByWorkspaceAndProvider", mock.Anything, "ws-123", "salesforce").Return(&domain.ConnectionWithProvider{
+	connRepo.On("GetActiveByWorkspaceAndProvider", mock.Anything, "ws-123", "salesforce", "").Return(&domain.ConnectionWithProvider{
 		Connection: domain.Connection{
 			ID:     connID,
 			Status: "active",
@@ -359,4 +359,21 @@ func TestAgentService_RequestAgentSession_BindsOnlyTheSubjectsOwnConnection(t *t
 	assert.NoError(t, err)
 	assert.True(t, resp.OBO)
 	assert.Equal(t, "ws-ada", resp.ActingFor)
+}
+
+// The account operations are not exercised through this fake.
+func (m *MockAgentConnectionService) ListAccounts(context.Context, string, string) ([]domain.AccountSummary, error) {
+	return nil, nil
+}
+
+func (m *MockAgentConnectionService) GetAccount(context.Context, uuid.UUID, string) (*domain.Account, error) {
+	return nil, nil
+}
+
+func (m *MockAgentConnectionService) UpdateAccount(context.Context, service.UpdateAccountRequest) (*domain.Account, error) {
+	return nil, nil
+}
+
+func (m *MockAgentConnectionService) RevokeAccount(context.Context, service.RevokeAccountRequest) (*service.RevokeAccountResult, error) {
+	return nil, nil
 }
