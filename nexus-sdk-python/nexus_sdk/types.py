@@ -59,6 +59,13 @@ class RequestConnectionInput:
     metadata: Optional[dict[str, Any]] = None
     """Optional arbitrary metadata to attach to the connection request."""
 
+    prompt: Optional[str] = None
+    """OIDC prompt values; 'select_account' shows the provider's account chooser."""
+
+    account_id: Optional[str] = None
+    """Reconnect one of the workspace's accounts with the provider. The grant goes
+    to whichever account the person picks; the return URL's account_id says which."""
+
 
 @dataclass
 class RequestConnectionResponse:

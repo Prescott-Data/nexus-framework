@@ -100,6 +100,13 @@ type RequestConnectionInput struct {
 	Scopes       []string `json:"scopes"`
 	ReturnURL    string   `json:"return_url"`
 	Metadata     any      `json:"metadata,omitempty"`
+	// Prompt: OIDC prompt values; "select_account" shows the provider's
+	// account chooser, so a person can add another account.
+	Prompt string `json:"prompt,omitempty"`
+	// AccountID reconnects one of the workspace's accounts with the provider.
+	// The grant goes to whichever account the person picks; the return URL's
+	// account_id says which.
+	AccountID string `json:"account_id,omitempty"`
 }
 
 type RequestConnectionResponse struct {

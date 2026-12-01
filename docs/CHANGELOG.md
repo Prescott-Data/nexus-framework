@@ -27,15 +27,29 @@ All notable changes to Nexus are documented here. This project follows [Semantic
   account the person actually picks; the redirect back now carries its
   `account_id`, for OAuth, captured credentials and SAML alike. Fifth step of
   [#130](https://github.com/Prescott-Data/nexus-framework/issues/130).
+- **Through the gateway and the SDKs.** `POST /v1/request-connection` and the
+  gRPC `RequestConnection` take `prompt` and `account_id` and forward them; the
+  TypeScript (`prompt`, `accountId`), Python (`prompt`, `account_id`) and Go
+  (`Prompt`, `AccountID`) connection requests carry them.
 
 **Fixed**
 
+- **A consent the broker refuses reaches the caller as such.** The gateway
+  turned every broker answer but 200 into `502 broker_error`; a 4xx
+  (`invalid_prompt`, `account_not_found`, ...) is now relayed with its status and
+  body, and over gRPC as `InvalidArgument` or `NotFound`.
 - **Provider params reach the authorization URL even beside non-string ones.**
   The broker decoded `params` as strings only, and any other value (a flag such
   as `skip_scope_on_auth`, or 0.8.2's `identity` object) made it drop every
   param, `access_type=offline` included, so a provider could stop issuing
   refresh tokens. String params are now forwarded one by one and the rest
   skipped; `identity` is always kept to the broker.
+
+**Changed**
+
+- The gateway's generated gRPC code is regenerated with current buf plugins
+  (protoc-gen-go v1.36.12, protoc-gen-go-grpc v1.6.2, grpc-gateway): besides the
+  two new fields, the REST bridge now refuses trailing data after a JSON body.
 
 </div>
 

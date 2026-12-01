@@ -58,6 +58,8 @@ paths:
                 $ref: '#/components/schemas/RequestConnectionResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '404':
+          description: account_not_found, an account_id that isn't the workspace's with this provider
         '502':
           $ref: '#/components/responses/UpstreamError'
         '503':
@@ -454,6 +456,19 @@ components:
         return_url:
           type: string
           format: uri
+        prompt:
+          type: string
+          description: >
+            OIDC prompt values, space-separated (none, login, consent, select_account).
+            select_account shows the provider's account chooser, so a person can add
+            another account.
+        account_id:
+          type: string
+          format: uuid
+          description: >
+            Reconnect one of the workspace's accounts with the provider; the provider is
+            told to suggest it. The grant goes to whichever account the person picks, and
+            the return URL's account_id says which.
         metadata:
           type: object
           additionalProperties: true

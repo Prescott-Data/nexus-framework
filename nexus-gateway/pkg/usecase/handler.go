@@ -34,7 +34,12 @@ var (
 	ErrProviderAmbiguous     = errors.New("provider_ambiguous")
 )
 
-type BrokerStatusError struct{ Status int }
+// BrokerStatusError is a non-200 answer from the broker. Body is the broker's
+// own error, relayed to the caller for a 4xx so it can tell what it got wrong.
+type BrokerStatusError struct {
+	Status int
+	Body   []byte
+}
 
 func (e *BrokerStatusError) Error() string { return fmt.Sprintf("broker status %d", e.Status) }
 
@@ -145,6 +150,8 @@ type requestConnectionRequest struct {
 	Scopes       []string `json:"scopes"`
 	ReturnURL    string   `json:"return_url"`
 	Action       string   `json:"action"`
+	Prompt       string   `json:"prompt,omitempty"`
+	AccountID    string   `json:"account_id,omitempty"`
 }
 
 // requestConnectionResponse mirrors broker consentSpec plus connection_id
@@ -165,7 +172,14 @@ type RequestConnectionInput struct {
 	Scopes       []string
 	ReturnURL    string
 	Action       string
+	// Prompt: OIDC prompt values; select_account shows the provider's account
+	// chooser. AccountID: an account of the workspace's to reconnect (#130).
+	Prompt    string
+	AccountID string
 }
+
+// ErrInvalidAccountID is an account_id that isn't a UUID.
+var ErrInvalidAccountID = errors.New("account_id must be a UUID")
 
 type RequestConnectionOutput struct {
 	AuthURL      string
@@ -223,6 +237,16 @@ func (h *Handler) RequestConnectionCore(ctx context.Context, in RequestConnectio
 		Scopes:      &in.Scopes,
 		ReturnUrl:   in.ReturnURL,
 	}
+	if p := strings.TrimSpace(in.Prompt); p != "" {
+		reqBody.Prompt = &p
+	}
+	if a := strings.TrimSpace(in.AccountID); a != "" {
+		id, err := uuid.Parse(a)
+		if err != nil {
+			return RequestConnectionOutput{}, ErrInvalidAccountID
+		}
+		reqBody.AccountId = &id
+	}
 
 	resp, err := h.brokerClient.PostAuthConsentSpecWithResponse(ctx, reqBody)
 	if err != nil {
@@ -232,7 +256,7 @@ func (h *Handler) RequestConnectionCore(ctx context.Context, in RequestConnectio
 
 	if resp.StatusCode() != http.StatusOK {
 		logging.Error(ctx, "request_connection.core_broker_status", map[string]any{"status": resp.StatusCode()})
-		return RequestConnectionOutput{}, &BrokerStatusError{Status: resp.StatusCode()}
+		return RequestConnectionOutput{}, &BrokerStatusError{Status: resp.StatusCode(), Body: resp.Body}
 	}
 
 	if resp.JSON200 == nil {
@@ -412,11 +436,21 @@ func (h *Handler) RequestConnection(w http.ResponseWriter, r *http.Request) {
 		Scopes:       req.Scopes,
 		ReturnURL:    req.ReturnURL,
 		Action:       req.Action,
+		Prompt:       req.Prompt,
+		AccountID:    req.AccountID,
 	})
 	if err != nil {
 		// Map error types to HTTP statuses
 		var be *BrokerStatusError
 		switch {
+		case errors.Is(err, ErrInvalidAccountID):
+			writeError(w, http.StatusBadRequest, "invalid_account_id", "account_id must be a UUID", nil)
+			return
+		case errors.As(err, &be) && be.Status >= 400 && be.Status < 500 && len(bytes.TrimSpace(be.Body)) > 0:
+			// The broker refused the request itself (invalid_prompt,
+			// account_not_found, ...): the caller gets its answer, not a 502.
+			writeBrokerError(w, be.Status, be.Body)
+			return
 		case errors.Is(err, ErrInvalidState):
 			writeError(w, http.StatusBadRequest, "invalid_state", "state verification failed", nil)
 			return

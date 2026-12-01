@@ -175,13 +175,19 @@ export class NexusClient {
   public async requestConnection(
     input: RequestConnectionInput,
   ): Promise<RequestConnectionResponse> {
-    const payload = {
+    const payload: Record<string, unknown> = {
       user_id: input.userId,
       provider_name: input.providerName,
       scopes: input.scopes,
       return_url: input.returnUrl,
       metadata: input.metadata,
     };
+    if (input.prompt?.trim()) {
+      payload.prompt = input.prompt.trim();
+    }
+    if (input.accountId?.trim()) {
+      payload.account_id = input.accountId.trim();
+    }
 
     const resp = await this.doRequest(
       'POST',

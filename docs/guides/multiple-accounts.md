@@ -31,6 +31,11 @@ consent with its `account_id`: the provider is told to suggest it
 a different account at the provider, the grant goes to the one they picked and
 the redirect's `account_id` says so; the account you named is left as it was.
 
+Through the gateway, the same fields go on `POST /v1/request-connection`
+(`prompt`, `account_id`), and the SDKs' connection requests carry them
+(`prompt`/`accountId` in TypeScript, `prompt`/`account_id` in Python,
+`Prompt`/`AccountID` in Go).
+
 The first account for a provider becomes the workspace's default. A new one
 never takes the default by itself.
 

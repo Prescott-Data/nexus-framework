@@ -68,9 +68,11 @@ func (s *Service) RequestConnection(ctx context.Context, req *nexuspb.RequestCon
 		Scopes:       req.GetScopes(),
 		ReturnURL:    req.GetReturnUrl(),
 		Action:       req.GetAction(),
+		Prompt:       req.GetPrompt(),
+		AccountID:    req.GetAccountId(),
 	})
 	if err != nil {
-		return nil, err
+		return nil, consentError(err)
 	}
 	return &nexuspb.RequestConnectionResponse{
 		AuthUrl:      out.AuthURL,
@@ -270,4 +272,24 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return s.httpServer.Shutdown(ctx)
 	}
 	return nil
+}
+
+// consentError gives a refused consent a gRPC status a caller can act on: the
+// broker's 400 and 404 (invalid_prompt, account_not_found, ...) and a malformed
+// account_id are the caller's to fix.
+func consentError(err error) error {
+	if errors.Is(err, usecase.ErrInvalidAccountID) {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	var be *usecase.BrokerStatusError
+	if errors.As(err, &be) {
+		msg := strings.TrimSpace(string(be.Body))
+		switch {
+		case be.Status == http.StatusNotFound:
+			return status.Error(codes.NotFound, msg)
+		case be.Status >= 400 && be.Status < 500:
+			return status.Error(codes.InvalidArgument, msg)
+		}
+	}
+	return err
 }

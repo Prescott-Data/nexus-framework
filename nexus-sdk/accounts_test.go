@@ -153,3 +153,27 @@ func TestAccountRoutes(t *testing.T) {
 		t.Error("an empty workspace_id must be refused")
 	}
 }
+
+func TestRequestConnectionCarriesPromptAndAccount(t *testing.T) {
+	var got map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"authUrl":"http://p/auth","connection_id":"c"}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	_, err := c.RequestConnection(context.Background(), RequestConnectionInput{UserID: "ws", ProviderName: "google",
+		Scopes: []string{"s"}, ReturnURL: "http://x", Prompt: "select_account", AccountID: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["prompt"] != "select_account" || got["account_id"] != "a1" {
+		t.Errorf("body: %v", got)
+	}
+	got = nil
+	_, _ = c.RequestConnection(context.Background(), RequestConnectionInput{UserID: "ws", ProviderName: "google", Scopes: []string{"s"}, ReturnURL: "http://x"})
+	if _, sent := got["prompt"]; sent {
+		t.Errorf("an absent prompt was sent: %v", got)
+	}
+}
