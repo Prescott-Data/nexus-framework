@@ -113,6 +113,7 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 		return "", ErrInternalWithErr(err, "encryption_failed", "Failed to encrypt credentials")
 	}
 
+	var accountID uuid.UUID
 	if err := s.inTx(ctx, func(txCtx context.Context) error {
 		if err := s.tokenRepo.Upsert(txCtx, &domain.Token{
 			ConnectionID:  connID,
@@ -125,7 +126,8 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 			}
 			return ErrInternalWithErr(err, "credential_store_failed", "Failed to store credentials")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
+		var err error
+		if accountID, err = s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil
@@ -141,6 +143,7 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 	query := returnURL.Query()
 	query.Set("status", "success")
 	query.Set("connection_id", connID.String())
+	query.Set("account_id", accountID.String())
 	returnURL.RawQuery = query.Encode()
 
 	return returnURL.String(), nil

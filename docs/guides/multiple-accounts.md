@@ -19,10 +19,17 @@ provider, as before.
 
 ## 2. Connect another account
 
-Start a consent as usual. The person picks the account at the provider; when
-the consent completes, the broker finds that account or adds it beside the
-others. Reconnecting an account (for wider scopes, or after it lapsed) replaces
-only that account's connection.
+Start a consent with `"prompt": "select_account"`, so the provider shows its
+account chooser instead of quietly reusing the account already signed in. The
+person picks the account; when the consent completes, the broker finds that
+account or adds it beside the others, and the redirect back carries its
+`account_id`.
+
+To reconnect one account (for wider scopes, or after it lapsed), start the
+consent with its `account_id`: the provider is told to suggest it
+(`login_hint`). Only that account's connection is replaced. If the person picks
+a different account at the provider, the grant goes to the one they picked and
+the redirect's `account_id` says so; the account you named is left as it was.
 
 The first account for a provider becomes the workspace's default. A new one
 never takes the default by itself.

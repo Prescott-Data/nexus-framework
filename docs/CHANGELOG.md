@@ -12,6 +12,35 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.9.3 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.9.3" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **Choosing the account at consent.** `POST /auth/consent-spec` takes `prompt`
+  (OIDC values; `select_account` shows the provider's account chooser, so a
+  person can add another account) and `account_id` (reconnect that account: the
+  provider is told to suggest it through `login_hint`). The grant goes to the
+  account the person actually picks; the redirect back now carries its
+  `account_id`, for OAuth, captured credentials and SAML alike. Fifth step of
+  [#130](https://github.com/Prescott-Data/nexus-framework/issues/130).
+
+**Fixed**
+
+- **Provider params reach the authorization URL even beside non-string ones.**
+  The broker decoded `params` as strings only, and any other value (a flag such
+  as `skip_scope_on_auth`, or 0.8.2's `identity` object) made it drop every
+  param, `access_type=offline` included, so a provider could stop issuing
+  refresh tokens. String params are now forwarded one by one and the rest
+  skipped; `identity` is always kept to the broker.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.9.2 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>

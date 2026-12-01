@@ -34,7 +34,12 @@ var brokerInternalParams = map[string]struct{}{
 	"skip_scope_on_exchange": {},
 	"token_request_format":   {},
 	"auth_strategy":          {},
+	"identity":               {},
 }
+
+// promptValues are the OIDC prompt values a consent may ask for (OpenID Connect
+// Core 1.0, 3.1.2.1); several may be combined, space-separated.
+var promptValues = map[string]struct{}{"none": {}, "login": {}, "consent": {}, "select_account": {}}
 
 type ConnectionService interface {
 	CreateConsentSpec(ctx context.Context, req CreateConsentRequest) (*ConsentSpecResponse, error)
@@ -95,6 +100,13 @@ type CreateConsentRequest struct {
 	ProviderID  string   `json:"provider_id"`
 	Scopes      []string `json:"scopes"`
 	ReturnURL   string   `json:"return_url"`
+	// Prompt asks the provider for its account chooser ("select_account"), a
+	// fresh login or consent screen; OIDC values, space-separated (#130).
+	Prompt string `json:"prompt,omitempty"`
+	// AccountID names one of the workspace's accounts with the provider to
+	// reconnect: the provider is told which account to suggest (login_hint).
+	// The grant still goes to whichever account the person actually picks.
+	AccountID string `json:"account_id,omitempty"`
 }
 
 type ConsentSpecResponse struct {
@@ -163,6 +175,18 @@ func (s *connectionService) CreateConsentSpec(ctx context.Context, req CreateCon
 		req.Scopes = p.Scopes
 	}
 
+	prompt, err := normalizePrompt(req.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	loginHint := ""
+	if strings.TrimSpace(req.AccountID) != "" {
+		loginHint, err = s.loginHintFor(ctx, req.AccountID, req.WorkspaceID, providerID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	switch p.AuthType {
 	case "oauth2", "":
 		codeVerifier, codeChallenge, err := auth.GeneratePKCE()
@@ -219,7 +243,7 @@ func (s *connectionService) CreateConsentSpec(ctx context.Context, req CreateCon
 			clientID = *p.ClientID
 		}
 
-		authURL, err := s.buildAuthURL(useAuthURL, clientID, signedState, codeChallenge, req.Scopes, p.Params)
+		authURL, err := s.buildAuthURL(useAuthURL, clientID, signedState, codeChallenge, req.Scopes, p.Params, prompt, loginHint)
 		if err != nil {
 			return nil, ErrInternalWithErr(err, "auth_url_failed", "Failed to build auth URL")
 		}
@@ -378,6 +402,7 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 	// (#130). The id_token is trusted only when it was verified above.
 	identity, earlier := s.accountFor(ctx, stateData.WorkspaceID, connID, conn.ProviderID, p, tokens,
 		hasIDToken && containsScope(conn.Scopes, "openid"))
+	var accountID uuid.UUID
 
 	tokenJSON, err := json.Marshal(tokens)
 	if err != nil {
@@ -402,7 +427,8 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 		}); err != nil {
 			return ErrInternalWithErr(err, "token_store_failed", "Failed to store tokens")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, identity, earlier); err != nil {
+		var err error
+		if accountID, err = s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, identity, earlier); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil
@@ -423,6 +449,9 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 	query.Set("status", "success")
 	query.Set("connection_id", connID.String())
 	query.Set("provider", p.Name)
+	// The account the grant landed on: the one the person picked, which may not
+	// be the one the consent asked to reconnect.
+	query.Set("account_id", accountID.String())
 	returnURL.RawQuery = query.Encode()
 
 	return returnURL.String(), hasIDToken, nil
@@ -566,7 +595,10 @@ func (s *connectionService) ListConnections(ctx context.Context, workspaceID str
 
 // Helpers
 
-func (s *connectionService) buildAuthURL(providerAuthURL, clientID, state, codeChallenge string, scopes []string, providerParams *json.RawMessage) (string, error) {
+// buildAuthURL builds the provider's authorization URL. prompt and loginHint
+// come from the consent request; a prompt the provider profile also sets is
+// combined with it (OIDC prompt values are space-separated).
+func (s *connectionService) buildAuthURL(providerAuthURL, clientID, state, codeChallenge string, scopes []string, providerParams *json.RawMessage, prompt, loginHint string) (string, error) {
 	redirectURI, _ := url.JoinPath(s.baseURL, s.redirectPath)
 
 	if providerAuthURL == "" {
@@ -612,16 +644,29 @@ func (s *connectionService) buildAuthURL(providerAuthURL, clientID, state, codeC
 		}
 	}
 
+	// Every string param that isn't the broker's own goes to the provider. Params
+	// of any other type (a flag, the identity object) configure the broker; they
+	// are skipped one by one. Decoding into map[string]string used to fail on the
+	// first non-string value and drop every param, access_type=offline included.
 	if providerParams != nil && len(*providerParams) > 0 {
-		var params map[string]string
+		var params map[string]interface{}
 		if err := json.Unmarshal(*providerParams, &params); err == nil {
-			for key, value := range params {
+			for key, raw := range params {
 				if _, internal := brokerInternalParams[key]; internal {
 					continue
 				}
-				q.Set(key, value)
+				if value, ok := raw.(string); ok {
+					q.Set(key, value)
+				}
 			}
 		}
+	}
+
+	if prompt != "" {
+		q.Set("prompt", mergePrompt(q.Get("prompt"), prompt))
+	}
+	if loginHint != "" {
+		q.Set("login_hint", loginHint)
 	}
 
 	u.RawQuery = q.Encode()
@@ -724,4 +769,57 @@ func containsScope(scopes []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// normalizePrompt checks a consent's prompt against the OIDC values and
+// returns it with duplicates and extra spaces removed.
+func normalizePrompt(prompt string) (string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range strings.Fields(prompt) {
+		if _, ok := promptValues[v]; !ok {
+			return "", ErrBadRequest("invalid_prompt", "prompt must be OIDC values: none, login, consent, select_account")
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	if seen["none"] && len(out) > 1 {
+		return "", ErrBadRequest("invalid_prompt", "prompt none can't be combined with other values")
+	}
+	return strings.Join(out, " "), nil
+}
+
+// mergePrompt combines the provider profile's prompt with the consent's.
+func mergePrompt(profile, request string) string {
+	merged, _ := normalizePrompt(strings.TrimSpace(profile + " " + request))
+	if merged == "" {
+		return request
+	}
+	return merged
+}
+
+// loginHintFor is what to tell the provider to suggest when reconnecting an
+// account: its label (usually the email address), else its external id. The
+// account must be the workspace's, with this provider, and still in use.
+func (s *connectionService) loginHintFor(ctx context.Context, accountID, workspaceID string, providerID uuid.UUID) (string, error) {
+	id, err := uuid.Parse(strings.TrimSpace(accountID))
+	if err != nil {
+		return "", ErrBadRequest("invalid_account_id", "account_id must be a UUID")
+	}
+	account, err := s.GetAccount(ctx, id, workspaceID)
+	if err != nil {
+		return "", err
+	}
+	if account.ProviderID != providerID || account.RevokedAt != nil {
+		return "", ErrNotFound("account_not_found", "Account not found")
+	}
+	if account.Label != nil && *account.Label != "" {
+		return *account.Label, nil
+	}
+	if account.ExternalID != nil {
+		return *account.ExternalID, nil
+	}
+	return "", nil
 }

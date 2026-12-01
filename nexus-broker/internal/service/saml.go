@@ -167,11 +167,13 @@ func (s *connectionService) ExchangeSAMLResponse(ctx context.Context, r *http.Re
 		return "", ErrInternalWithErr(err, "encryption_failed", "Failed to encrypt SAML attributes")
 	}
 
+	var accountID uuid.UUID
 	if err := s.inTx(ctx, func(txCtx context.Context) error {
 		if err := s.tokenRepo.Upsert(txCtx, &domain.Token{ConnectionID: connID, EncryptedData: encryptedData, ExpiresAt: expiresAt}); err != nil {
 			return ErrInternalWithErr(err, "token_store_failed", "Failed to store SAML attributes")
 		}
-		if _, err := s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
+		var err error
+		if accountID, err = s.connRepo.Activate(txCtx, connID, stateData.WorkspaceID, conn.ProviderID, nil, nil); err != nil {
 			return ErrInternalWithErr(err, "activation_failed", "Failed to activate the connection")
 		}
 		return nil
@@ -183,6 +185,7 @@ func (s *connectionService) ExchangeSAMLResponse(ctx context.Context, r *http.Re
 	query.Set("status", "success")
 	query.Set("connection_id", connID.String())
 	query.Set("provider", p.Name)
+	query.Set("account_id", accountID.String())
 	returnURL.RawQuery = query.Encode()
 	return returnURL.String(), nil
 }
