@@ -886,7 +886,8 @@ func TestConnectionService_ExchangeCodeForTokens_Success(t *testing.T) {
 	})).Return(nil)
 
 	// Mock status update
-	connRepo.On("Activate", mock.Anything, connID, "ws-exchange", providerID, (*domain.AccountIdentity)(nil), (*domain.IdentifiedAccount)(nil)).Return(uuid.New(), nil)
+	accountID := uuid.New()
+	connRepo.On("Activate", mock.Anything, connID, "ws-exchange", providerID, (*domain.AccountIdentity)(nil), (*domain.IdentifiedAccount)(nil)).Return(accountID, nil)
 
 	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-xyz", "", "")
 
@@ -895,6 +896,7 @@ func TestConnectionService_ExchangeCodeForTokens_Success(t *testing.T) {
 	assert.Contains(t, returnURL, "status=success")
 	assert.Contains(t, returnURL, fmt.Sprintf("connection_id=%s", connID))
 	assert.Contains(t, returnURL, "provider=test-provider")
+	assert.Contains(t, returnURL, fmt.Sprintf("account_id=%s", accountID), "the redirect names the account the grant landed on")
 
 	connRepo.AssertExpectations(t)
 	providerStore.AssertExpectations(t)

@@ -90,6 +90,19 @@ export interface RequestConnectionInput {
   returnUrl: string;
 
   /**
+   * OIDC prompt values, space-separated. "select_account" shows the provider's
+   * account chooser, so a person can add another account.
+   */
+  prompt?: string;
+
+  /**
+   * Reconnect one of the workspace's accounts with the provider: the provider
+   * is told to suggest it. The grant goes to whichever account the person
+   * picks; the return URL's account_id says which.
+   */
+  accountId?: string;
+
+  /**
    * Optional arbitrary metadata to attach to the connection request.
    */
   metadata?: Record<string, unknown>;

@@ -180,6 +180,10 @@ class NexusClient:
         }
         if inp.metadata:
             payload["metadata"] = inp.metadata
+        if inp.prompt and inp.prompt.strip():
+            payload["prompt"] = inp.prompt.strip()
+        if inp.account_id and inp.account_id.strip():
+            payload["account_id"] = inp.account_id.strip()
 
         data = self._do_request("POST", f"{self._gateway_url}/v1/request-connection", payload)
 

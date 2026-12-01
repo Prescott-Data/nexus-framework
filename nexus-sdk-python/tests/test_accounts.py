@@ -124,3 +124,42 @@ class AccountsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RequestConnectionChoiceTest(unittest.TestCase):
+    def test_prompt_and_account_reach_the_gateway(self):
+        from nexus_sdk import RequestConnectionInput
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                seen.append(json.loads(self.rfile.read(length)))
+                data = json.dumps({"authUrl": "http://p/auth", "connection_id": "c"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = NexusClient(NexusClientOptions(gateway_url=f"http://127.0.0.1:{server.server_address[1]}"))
+            client.request_connection(RequestConnectionInput(user_id="ws", provider_name="google", scopes=["s"],
+                                                             return_url="http://x", prompt="select_account",
+                                                             account_id="a1"))
+            client.request_connection(RequestConnectionInput(user_id="ws", provider_name="google", scopes=["s"],
+                                                             return_url="http://x"))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self.assertEqual(seen[0]["prompt"], "select_account")
+        self.assertEqual(seen[0]["account_id"], "a1")
+        self.assertNotIn("prompt", seen[1])
+        self.assertNotIn("account_id", seen[1])

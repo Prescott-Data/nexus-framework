@@ -41,6 +41,12 @@ message RequestConnectionRequest {
   repeated string scopes = 4;
   string return_url = 5;
   string action = 6;
+  // OIDC prompt values, space-separated; select_account shows the provider's
+  // account chooser so a person can add another account.
+  string prompt = 7;
+  // Reconnect one of the workspace's accounts with the provider; the provider
+  // is told to suggest it. The grant goes to whichever account is picked.
+  string account_id = 8;
 }
 
 message RequestConnectionResponse {

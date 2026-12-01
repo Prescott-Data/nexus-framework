@@ -165,6 +165,11 @@ type ConnectionSummaryStatus string
 
 // ConsentSpecRequest defines model for ConsentSpecRequest.
 type ConsentSpecRequest struct {
+	// AccountId Reconnect one of the workspace's accounts with the provider: the provider is told to suggest it (login_hint: its label, else its external id). The grant goes to whichever account the person picks; the redirect's account_id says which.
+	AccountId *openapi_types.UUID `json:"account_id,omitempty"`
+
+	// Prompt OIDC prompt values, space-separated (none, login, consent, select_account). select_account asks the provider for its account chooser, so the person can add another account. Combined with a prompt the provider profile sets.
+	Prompt      *string   `json:"prompt,omitempty"`
 	ProviderId  *string   `json:"provider_id,omitempty"`
 	ReturnUrl   string    `json:"return_url"`
 	Scopes      *[]string `json:"scopes,omitempty"`

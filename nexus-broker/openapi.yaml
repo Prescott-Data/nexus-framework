@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Nexus Broker API
-  version: 0.9.2
+  version: 0.9.3
   description: |
     Internal API for the Nexus Broker service. 
     This service handles OAuth 2.0 and OIDC flows, encrypts tokens, and manages provider configurations.
@@ -152,7 +152,20 @@ components:
           items: { type: string }
         return_url:
           type: string
-    
+        prompt:
+          type: string
+          description: >-
+            OIDC prompt values, space-separated (none, login, consent, select_account).
+            select_account asks the provider for its account chooser, so the person can
+            add another account. Combined with a prompt the provider profile sets.
+        account_id:
+          type: string
+          format: uuid
+          description: >-
+            Reconnect one of the workspace's accounts with the provider: the provider is
+            told to suggest it (login_hint: its label, else its external id). The grant
+            goes to whichever account the person picks; the redirect's account_id says which.
+
     ConsentSpecResponse:
       type: object
       properties:
