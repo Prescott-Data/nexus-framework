@@ -130,6 +130,27 @@ transport := client.NewAuthenticatedTransport(cache, "workspace-123", "github", 
 httpClient := &http.Client{Transport: transport, Timeout: 30 * time.Second}
 ```
 
+## Several Accounts per Provider
+
+A workspace can hold more than one account with a provider (see
+[Several Accounts per Provider](../guides/multiple-accounts.md)). Name one by its
+account id, external id or exact label; an empty account is the default.
+
+```go
+tok, err := client.GetCachedTokenForAccount(ctx, cache, "ws-001", "google", "ada@home.example")
+httpClient := client.AuthenticatedHTTPClientForAccount(cache, "ws-001", "google", "ada@home.example")
+
+accounts, err := client.ListAccounts(ctx, "ws-001", "google")   // default first, never a credential
+_, err = client.SetDefaultAccount(ctx, accounts[1].ID, "ws-001")
+_, err = client.RenameAccount(ctx, accounts[1].ID, "ws-001", "Personal")
+res, err := client.DisconnectAccount(ctx, accounts[1].ID, &oauthsdk.RevokeOptions{WorkspaceID: "ws-001", Reason: "no longer used"})
+```
+
+`ResolveTokenForAccount`, `GetCachedTokenForAccount`, `NewAuthenticatedTransportForAccount`
+and `TokenCache.GetForAccount`/`SetForAccount`/`DeleteForAccount` take the account; the
+existing methods are the same calls for the default account. Each account is cached on
+its own, so one account's token is never returned for another.
+
 ## TokenCache
 
 A thread-safe, TTL-aware in-memory cache. The `buffer` is a safety margin subtracted from the token's expiry time so re-fetches happen slightly before the upstream token actually expires.

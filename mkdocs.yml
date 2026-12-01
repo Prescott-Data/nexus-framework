@@ -127,7 +127,7 @@ nav:
 
 
 extra:
-  version: "0.9.1"
+  version: "0.9.2"
   social:
     - icon: material/web
       link: https://developers.prescottdata.io

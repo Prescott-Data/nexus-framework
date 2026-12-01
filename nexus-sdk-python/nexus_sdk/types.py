@@ -157,6 +157,45 @@ class RevokeResult:
 
 
 @dataclass
+class AccountConnection:
+    """An account's active connection, as listed with it."""
+
+    id: str
+    status: str = ""
+    scopes: list[str] = field(default_factory=list)
+    health_status: str = ""
+    updated_at: str = ""
+
+
+@dataclass
+class Account:
+    """A workspace's account with a provider. Never carries a credential."""
+
+    id: str
+    provider_name: str = ""
+    provider_id: str = ""
+    external_id: Optional[str] = None
+    """The provider's stable id for the account, when the broker knows it."""
+    label: Optional[str] = None
+    """What a person reads, usually an email address or handle."""
+    is_default: bool = False
+    """Resolve returns this account when none is named."""
+    created_at: str = ""
+    connection: Optional[AccountConnection] = None
+    """The account's active connection, if it has one."""
+
+
+@dataclass
+class DisconnectAccountResult:
+    """What disconnecting an account did, connection by connection."""
+
+    account_id: str
+    already_revoked: bool = False
+    was_default: bool = False
+    connections: list[RevokeResult] = field(default_factory=list)
+
+
+@dataclass
 class CachedToken:
     """A resolved token with its expiration metadata."""
 

@@ -121,6 +121,25 @@ client.clearToken('workspace-123', 'github');
 // Forces the next getToken() call to fetch fresh
 ```
 
+## Several Accounts per Provider
+
+A workspace can hold more than one account with a provider (see
+[Several Accounts per Provider](../guides/multiple-accounts.md)). Name one by its
+account id, external id or exact label; omit it for the default.
+
+```typescript
+const token = await nexus.getToken('ws-001', 'google', 'ada@home.example');
+const fetcher = nexus.createFetcher({ workspaceId: 'ws-001', provider: 'google', account: 'ada@home.example' });
+
+const accounts = await nexus.listAccounts('ws-001', 'google'); // default first, never a credential
+await nexus.setDefaultAccount(accounts[1].id, { workspaceId: 'ws-001' });
+await nexus.renameAccount(accounts[1].id, 'Personal', { workspaceId: 'ws-001' });
+await nexus.disconnectAccount(accounts[1].id, { workspaceId: 'ws-001', reason: 'no longer used' });
+```
+
+`resolveToken`, `getToken` and `clearToken` take an optional `account`. Each account is
+cached on its own, so one account's token is never returned for another.
+
 ## Error Handling
 
 ```typescript

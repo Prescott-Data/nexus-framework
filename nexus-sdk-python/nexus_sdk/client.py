@@ -21,7 +21,10 @@ from typing import Any, Optional
 
 from nexus_sdk.token_cache import TokenCache
 from nexus_sdk.types import (
+    Account,
+    AccountConnection,
     CachedToken,
+    DisconnectAccountResult,
     NexusClientOptions,
     NexusError,
     RequestConnectionInput,
@@ -267,17 +270,7 @@ class NexusClient:
             url += "?" + urllib.parse.urlencode(params)
 
         raw = self._do_request("DELETE", url)
-        return RevokeResult(
-            connection_id=str(raw.get("connection_id", connection_id)),
-            status=str(raw.get("status", "revoked")),
-            provider_name=str(raw.get("provider_name", "")),
-            revoked_at=str(raw.get("revoked_at", "")),
-            already_revoked=bool(raw.get("already_revoked", False)),
-            token_deleted=bool(raw.get("token_deleted", False)),
-            sessions_closed=int(raw.get("sessions_closed", 0) or 0),
-            provider_revoked=bool(raw.get("provider_revoked", False)),
-            provider_revocation_error=raw.get("provider_revocation_error") or None,
-        )
+        return self._parse_revoke_result(raw, connection_id)
 
     def wait_for_active(
         self,
@@ -308,19 +301,23 @@ class NexusClient:
     #  MCP Token Resolution
     # ─────────────────────────────────────────────
 
-    def resolve_token(self, workspace_id: str, provider: str) -> CachedToken:
+    def resolve_token(self, workspace_id: str, provider: str, account: Optional[str] = None) -> CachedToken:
         """
         Resolve a token from the gateway using workspace ID + provider name.
 
         This is the primary method used by MCP servers for dynamic auth.
-        Wraps GET /v1/resolve?workspace_id=...&provider_name=...
-        """
-        logger.info("Resolving token for workspace=%s provider=%s", workspace_id, provider)
+        Wraps GET /v1/resolve?workspace_id=...&provider_name=...[&account=...]
 
-        params = urllib.parse.urlencode({
-            "workspace_id": workspace_id,
-            "provider_name": provider,
-        })
+        :param account: One of the workspace's accounts with the provider: its
+            account id, external id or exact label. Omit for the default account.
+        """
+        logger.info("Resolving token for workspace=%s provider=%s%s", workspace_id, provider,
+                    " (named account)" if account else "")
+
+        query = {"workspace_id": workspace_id, "provider_name": provider}
+        if account and account.strip():
+            query["account"] = account.strip()
+        params = urllib.parse.urlencode(query)
         data = self._do_request("GET", f"{self._gateway_url}/v1/resolve?{params}")
 
         credentials = data.get("credentials", {})
@@ -414,24 +411,128 @@ class NexusClient:
         cache: TokenCache,
         workspace_id: str,
         provider: str,
+        account: Optional[str] = None,
     ) -> CachedToken:
         """
         Retrieve a token from cache, or fetch a fresh one via resolve_token.
 
-        This is the high-level method that MCP servers should use.
+        This is the high-level method that MCP servers should use. Each account
+        is cached on its own.
         """
-        cached = cache.get(workspace_id, provider)
+        named = account.strip() if account and account.strip() else None
+        cached = cache.get(workspace_id, provider, named)
         if cached is not None:
             logger.info("Using cached token for workspace=%s provider=%s", workspace_id, provider)
             return cached
 
-        token = self.resolve_token(workspace_id, provider)
-        cache.set(workspace_id, provider, token)
+        token = self.resolve_token(workspace_id, provider, named)
+        cache.set(workspace_id, provider, token, named)
         return token
 
-    def clear_token(self, cache: TokenCache, workspace_id: str, provider: str) -> None:
+    def clear_token(self, cache: TokenCache, workspace_id: str, provider: str, account: Optional[str] = None) -> None:
         """Clear a cached token, forcing the next call to fetch fresh."""
-        cache.delete(workspace_id, provider)
+        cache.delete(workspace_id, provider, account.strip() if account and account.strip() else None)
+
+    # ─────────────────────────────────────────────
+    #  Accounts (several per provider)
+    # ─────────────────────────────────────────────
+
+    def list_accounts(self, workspace_id: str, provider: Optional[str] = None) -> list[Account]:
+        """
+        List the workspace's accounts, default first per provider, each with
+        its active connection. Wraps GET /v1/accounts.
+        """
+        if not workspace_id.strip():
+            raise NexusError("invalid_input", "workspace_id must not be empty")
+        query = {"workspace_id": workspace_id}
+        if provider and provider.strip():
+            query["provider_name"] = provider.strip()
+        raw = self._do_request("GET", f"{self._gateway_url}/v1/accounts?{urllib.parse.urlencode(query)}")
+        return [self._parse_account(a) for a in raw.get("accounts") or []]
+
+    def set_default_account(self, account_id: str, workspace_id: Optional[str] = None) -> Account:
+        """
+        Make the account the default for its provider: resolve returns it when
+        no account is named. Wraps PATCH /v1/accounts/{account_id}.
+        """
+        return self._update_account(account_id, {"is_default": True}, workspace_id)
+
+    def rename_account(self, account_id: str, label: str, workspace_id: Optional[str] = None) -> Account:
+        """Change what a person reads for the account. Wraps PATCH /v1/accounts/{account_id}."""
+        return self._update_account(account_id, {"label": label}, workspace_id)
+
+    def disconnect_account(
+        self,
+        account_id: str,
+        workspace_id: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> DisconnectAccountResult:
+        """
+        Disconnect the account: each of its connections is revoked (credential
+        destroyed, agent sessions closed, the provider told where it supports
+        it), then the account. Idempotent. Wraps DELETE /v1/accounts/{account_id}.
+        """
+        if not account_id.strip():
+            raise NexusError("invalid_input", "account_id must not be empty")
+        params = {}
+        if workspace_id and workspace_id.strip():
+            params["workspace_id"] = workspace_id
+        if reason and reason.strip():
+            params["reason"] = reason
+        url = f"{self._gateway_url}/v1/accounts/{urllib.parse.quote(account_id, safe='')}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        raw = self._do_request("DELETE", url)
+        return DisconnectAccountResult(
+            account_id=str(raw.get("account_id", account_id)),
+            already_revoked=bool(raw.get("already_revoked", False)),
+            was_default=bool(raw.get("was_default", False)),
+            connections=[self._parse_revoke_result(c) for c in raw.get("connections") or []],
+        )
+
+    def _update_account(self, account_id: str, change: dict[str, Any], workspace_id: Optional[str]) -> Account:
+        if not account_id.strip():
+            raise NexusError("invalid_input", "account_id must not be empty")
+        body = dict(change)
+        if workspace_id and workspace_id.strip():
+            body["workspace_id"] = workspace_id
+        raw = self._do_request(
+            "PATCH", f"{self._gateway_url}/v1/accounts/{urllib.parse.quote(account_id, safe='')}", body)
+        return self._parse_account(raw)
+
+    @staticmethod
+    def _parse_account(raw: dict[str, Any]) -> Account:
+        conn = raw.get("connection")
+        return Account(
+            id=str(raw.get("id", "")),
+            provider_name=str(raw.get("provider_name", "")),
+            provider_id=str(raw.get("provider_id", "")),
+            external_id=raw.get("external_id"),
+            label=raw.get("label"),
+            is_default=bool(raw.get("is_default", False)),
+            created_at=str(raw.get("created_at", "")),
+            connection=AccountConnection(
+                id=str(conn.get("id", "")),
+                status=str(conn.get("status", "")),
+                scopes=[str(x) for x in conn.get("scopes") or []],
+                health_status=str(conn.get("health_status", "")),
+                updated_at=str(conn.get("updated_at", "")),
+            ) if isinstance(conn, dict) else None,
+        )
+
+    @staticmethod
+    def _parse_revoke_result(raw: dict[str, Any], connection_id: str = "") -> RevokeResult:
+        return RevokeResult(
+            connection_id=str(raw.get("connection_id", connection_id)),
+            status=str(raw.get("status", "revoked")),
+            provider_name=str(raw.get("provider_name", "")),
+            revoked_at=str(raw.get("revoked_at", "")),
+            already_revoked=bool(raw.get("already_revoked", False)),
+            token_deleted=bool(raw.get("token_deleted", False)),
+            sessions_closed=int(raw.get("sessions_closed", 0) or 0),
+            provider_revoked=bool(raw.get("provider_revoked", False)),
+            provider_revocation_error=raw.get("provider_revocation_error") or None,
+        )
 
     # ─────────────────────────────────────────────
     #  Authenticated HTTP (Python equivalent of createFetcher)
@@ -447,6 +548,7 @@ class NexusClient:
         method: str = "GET",
         headers: Optional[dict[str, str]] = None,
         data: Optional[bytes] = None,
+        account: Optional[str] = None,
     ) -> tuple[int, dict[str, str], bytes]:
         """
         Make an HTTP request with Nexus auth headers automatically injected.
@@ -456,7 +558,7 @@ class NexusClient:
         This is the zero-dependency equivalent of createFetcher (TypeScript)
         and AuthenticatedHTTPClient (Go).
         """
-        token = self.get_cached_token(cache, workspace_id, provider)
+        token = self.get_cached_token(cache, workspace_id, provider, account)
 
         req_headers = dict(headers or {})
 

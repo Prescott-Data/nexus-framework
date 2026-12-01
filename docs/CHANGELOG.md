@@ -12,6 +12,40 @@ All notable changes to Nexus are documented here. This project follows [Semantic
 
 <div class="changelog-release" markdown>
 
+## 0.9.2 <span class="changelog-date">2026-12-01</span>
+
+<div class="changelog-meta" markdown>
+<a class="changelog-release-link" href="https://github.com/Prescott-Data/nexus-framework/releases/tag/v0.9.2" target="_blank" rel="noopener noreferrer">View release on GitHub →</a>
+</div>
+
+**Added**
+
+- **The SDKs resolve a named account and manage accounts.** Last part of the
+  fourth step of [#130](https://github.com/Prescott-Data/nexus-framework/issues/130).
+  - TypeScript: `resolveToken`, `getToken`, `clearToken` take an optional
+    `account`, as does `createFetcher` (`FetcherOptions.account`);
+    `listAccounts`, `setDefaultAccount`, `renameAccount`, `disconnectAccount`.
+  - Python: `account=` on `resolve_token`, `get_cached_token`, `clear_token`,
+    `authenticated_fetch` and the `TokenCache` methods; `list_accounts`,
+    `set_default_account`, `rename_account`, `disconnect_account`.
+  - Go: `ResolveTokenForAccount`, `GetCachedTokenForAccount`,
+    `NewAuthenticatedTransportForAccount`, `AuthenticatedHTTPClientForAccount`,
+    `TokenCache.GetForAccount`/`SetForAccount`/`DeleteForAccount`; `ListAccounts`,
+    `SetDefaultAccount`, `RenameAccount`, `DisconnectAccount`.
+
+**Fixed**
+
+- **Each account is cached on its own.** The token caches were keyed by
+  workspace and provider only; with several accounts, a token resolved for one
+  account would have been served for another. Without an account, the cache key
+  is unchanged.
+
+Existing calls are unchanged and keep resolving the default account.
+
+</div>
+
+<div class="changelog-release" markdown>
+
 ## 0.9.1 <span class="changelog-date">2026-12-01</span>
 
 <div class="changelog-meta" markdown>

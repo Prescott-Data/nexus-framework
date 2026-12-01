@@ -283,12 +283,62 @@ export interface FetcherOptions {
   provider: string;
 
   /**
+   * One of the workspace's accounts with the provider: its account id, external
+   * id or exact label. Omit for the workspace's default account.
+   */
+  account?: string;
+
+  /**
    * The Workspace ID (tenant ID) representing the user.
    */
   workspaceId: string;
 }
 
 // ─── Error Envelope ──────────────────────────
+
+// ─── Accounts ────────────────────────────────
+
+/**
+ * A workspace's account with a provider. Never carries a credential.
+ */
+export interface Account {
+  id: string;
+  providerId: string;
+  providerName: string;
+  /** The provider's stable id for the account, when the broker knows it. */
+  externalId?: string | undefined;
+  /** What a person reads, usually an email address or handle. */
+  label?: string | undefined;
+  /** Resolve returns this account when none is named. */
+  isDefault: boolean;
+  createdAt: string;
+  /** The account's active connection, if it has one. */
+  connection?: {
+    id: string;
+    status: string;
+    scopes: string[];
+    healthStatus: string;
+    updatedAt: string;
+  } | undefined;
+}
+
+export interface AccountScope {
+  /** When given, must be the account's workspace. */
+  workspaceId?: string;
+}
+
+export interface DisconnectAccountOptions extends AccountScope {
+  /** Recorded on each revoked connection and in the audit log. */
+  reason?: string;
+}
+
+export interface DisconnectAccountResult {
+  accountId: string;
+  alreadyRevoked: boolean;
+  wasDefault: boolean;
+  /** Each connection's revocation, as revokeConnection reports it. */
+  connections: RevokeResult[];
+}
 
 export interface NexusErrorEnvelope {
   /**
