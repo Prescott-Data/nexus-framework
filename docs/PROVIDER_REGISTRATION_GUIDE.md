@@ -88,7 +88,7 @@ Some providers serve each account at its own address: a Salesforce org at its in
 - `lookup` makes one GET with the new credential. The answer is either the account itself or a list of the accounts the credential reaches. A list must hold exactly one account; the Broker never picks one of several.
 - A fact never replaces a field the token response already set, and it survives token refreshes.
 - A placeholder that opens the template must hold an absolute `http(s)` URL. Any other placeholder is escaped as one path segment.
-- If any placeholder stays unfilled, the token response carries no `api_base_url` at all. The caller can then tell the person the connection is incomplete and ask them to reconnect.
+- A connection whose template cannot be filled is marked as needing attention. Its token fetch answers `409 attention_required` and names the missing fact, so callers ask the person to reconnect, as they do for any connection needing attention. A half-filled address is never handed out.
 - The facts are returned with the token, at the top level and in `credentials`. For example, Xero's API expects `tenantId` in the `Xero-tenant-id` header.
 
 ### Step 3: Verification

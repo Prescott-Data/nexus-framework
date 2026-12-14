@@ -543,6 +543,15 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 		}
 	}
 
+	// A connection to a provider that serves each account at its own address
+	// is usable only once it knows where its account lives (location.go).
+	if missing := missingLocation(conn.APIBaseURL, credentials); len(missing) > 0 {
+		_ = s.connRepo.UpdateStatus(ctx, connectionID, "attention")
+		return nil, "", ErrConflict("attention_required", fmt.Sprintf(
+			"The connection does not know which %s account it is for (%s was not learned at sign-in). The user must reconnect.",
+			conn.ProviderName, strings.Join(missing, ", ")))
+	}
+
 	if token.ExpiresAt != nil {
 		credentials["expires_at"] = token.ExpiresAt.Format(time.RFC3339)
 		credentials["expired"] = token.ExpiresAt.Before(time.Now())

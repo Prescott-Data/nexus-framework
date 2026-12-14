@@ -39,9 +39,9 @@ import (
 //
 // A fact that cannot be learned is left out, never guessed: with several sites
 // to choose from, the broker does not pick one. A connection whose address
-// template has an unfilled placeholder is given no address at all (see
-// effectiveBaseURL), so the caller is told the connection is incomplete
-// instead of being handed a half-filled URL.
+// template has an unfilled placeholder needs attention and gives no token (see
+// GetToken), so the caller is told to reconnect instead of being handed a
+// half-filled URL.
 type locationFact struct {
 	From  string `json:"from"`
 	Param string `json:"param"`
@@ -179,6 +179,9 @@ func renderBaseURL(template string, creds map[string]interface{}) string {
 		loc := templatePlaceholder.FindStringIndex(rest)
 		if loc == nil {
 			out.WriteString(rest)
+			if !isValidBaseURL(out.String()) {
+				return ""
+			}
 			return out.String()
 		}
 		out.WriteString(rest[:loc[0]])
@@ -197,4 +200,25 @@ func renderBaseURL(template string, creds map[string]interface{}) string {
 		}
 		rest = rest[loc[1]:]
 	}
+}
+
+// missingLocation names the placeholders of an api_base_url template the
+// credential cannot fill, or, when every one is filled and the result is still
+// not an absolute http(s) URL, the opening one. Nil when the address is
+// complete or the provider has one address for every account.
+func missingLocation(template string, creds map[string]interface{}) []string {
+	template = strings.TrimSpace(template)
+	if !strings.Contains(template, "{") || renderBaseURL(template, creds) != "" {
+		return nil
+	}
+	var missing []string
+	for _, m := range templatePlaceholder.FindAllStringSubmatch(template, -1) {
+		if v, _ := creds[m[1]].(string); strings.TrimSpace(v) == "" {
+			missing = append(missing, m[1])
+		}
+	}
+	if len(missing) == 0 {
+		missing = []string{templatePlaceholder.FindStringSubmatch(template)[1]}
+	}
+	return missing
 }

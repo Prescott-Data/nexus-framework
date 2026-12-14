@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
+	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/service"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/pkg/auth"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/pkg/provider"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/pkg/vault/tokens"
@@ -52,6 +53,15 @@ func locationProvider(t *testing.T, tokenExtra map[string]interface{}, sites []m
 // the connection's token the way an agent does.
 func connectAndFetch(t *testing.T, srv *httptest.Server, params string, apiBaseURL string, callback url.Values) map[string]interface{} {
 	t.Helper()
+	got, err := connectAndFetchResult(t, srv, params, apiBaseURL, callback)
+	require.NoError(t, err)
+	return got
+}
+
+// connectAndFetchResult is connectAndFetch with the token fetch's error, and
+// the connection marked as needing attention when the fetch says so.
+func connectAndFetchResult(t *testing.T, srv *httptest.Server, params string, apiBaseURL string, callback url.Values) (map[string]interface{}, error) {
+	t.Helper()
 	connRepo, tokenRepo, providerStore, svc, stateKey := setupTestServiceWithHTTPClient(t, srv.Client())
 
 	connID, providerID := uuid.New(), uuid.New()
@@ -85,9 +95,23 @@ func connectAndFetch(t *testing.T, srv *httptest.Server, params string, apiBaseU
 		ProviderParams: &raw,
 	}, nil)
 	tokenRepo.On("Get", mock.Anything, connID).Return(stored, nil)
+	connRepo.On("UpdateStatus", mock.Anything, connID, "attention").Return(nil).Maybe()
 	got, _, err := svc.GetToken(context.Background(), connID)
-	require.NoError(t, err)
-	return got
+	if err != nil {
+		connRepo.AssertCalled(t, "UpdateStatus", mock.Anything, connID, "attention")
+	}
+	return got, err
+}
+
+// requireReconnect asserts the fetch refused the connection as needing the
+// person to reconnect, naming what it does not know.
+func requireReconnect(t *testing.T, err error, missing string) {
+	t.Helper()
+	var svcErr *service.ServiceError
+	require.ErrorAs(t, err, &svcErr)
+	require.Equal(t, http.StatusConflict, svcErr.HTTPStatus)
+	require.Equal(t, "attention_required", svcErr.Code)
+	require.Contains(t, svcErr.Message, missing)
 }
 
 func storedCredentials(t *testing.T, tok map[string]interface{}) map[string]interface{} {
@@ -130,24 +154,31 @@ func TestConnectionLearnsTheOneSiteItsCredentialReaches(t *testing.T) {
 	require.Equal(t, "11223344-a1b2-3b33-c444-def123456789", storedCredentials(t, got)["cloudId"])
 }
 
-func TestConnectionReachingSeveralSitesLearnsNoneAndHasNoAddress(t *testing.T) {
+func TestConnectionReachingSeveralSitesNeedsTheUserToReconnect(t *testing.T) {
 	// Which of two sites is meant is not the broker's to guess.
 	srv := locationProvider(t, nil, []map[string]interface{}{{"id": "site-a"}, {"id": "site-b"}})
 	params := `{"location": {"cloudId": {"from": "lookup", "url": "` + srv.URL + `/accessible-resources", "path": "id"}}}`
-	got := connectAndFetch(t, srv, params, "https://api.atlassian.com/ex/jira/{cloudId}", nil)
+	_, err := connectAndFetchResult(t, srv, params, "https://api.atlassian.com/ex/jira/{cloudId}", nil)
 
-	require.NotContains(t, got, "api_base_url")
-	require.NotContains(t, storedCredentials(t, got), "cloudId")
+	requireReconnect(t, err, "cloudId")
 }
 
-func TestConnectionWithoutTheCallbackValueHasNoAddress(t *testing.T) {
+func TestConnectionWithoutTheCallbackValueNeedsTheUserToReconnect(t *testing.T) {
+	// A half-filled address is never handed out.
 	srv := locationProvider(t, nil, nil)
-	got := connectAndFetch(t, srv,
+	_, err := connectAndFetchResult(t, srv,
 		`{"location": {"realmId": {"from": "callback"}}}`,
 		"https://quickbooks.api.intuit.com/v3/company/{realmId}",
 		url.Values{"code": {"code"}})
 
-	require.NotContains(t, got, "api_base_url", "a half-filled address is never handed out")
+	requireReconnect(t, err, "realmId")
+}
+
+func TestAProviderWithOneAddressForEveryAccountIsUnaffected(t *testing.T) {
+	srv := locationProvider(t, nil, nil)
+	got := connectAndFetch(t, srv, `{}`, "https://api.example.com/v1", nil)
+
+	require.Equal(t, "https://api.example.com/v1", got["api_base_url"])
 }
 
 func TestALearnedFactNeverReplacesWhatTheTokenSays(t *testing.T) {
