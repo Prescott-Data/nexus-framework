@@ -68,3 +68,28 @@ func TestCheckConnectionUsesTheStatusRoute(t *testing.T) {
 		t.Fatalf("called %v", paths)
 	}
 }
+
+// A consent the person has not finished yet is pending, as the broker says:
+// a caller polling it waits for the person instead of giving up at once.
+// Every other state that is not active is one no wait will make active.
+func TestCheckConnectionReportsTheBrokersState(t *testing.T) {
+	for brokerStatus, want := range map[string]string{
+		"pending":    "pending",
+		"active":     "active",
+		"failed":     "failed",
+		"attention":  "failed",
+		"revoked":    "failed",
+		"superseded": "failed",
+	} {
+		broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"connection_id":"x","status":"` + brokerStatus + `"}`))
+		}))
+		h := NewHandler(broker.URL, make([]byte, 32), nil)
+		got, err := h.CheckConnectionCore(context.Background(), "44444444-4444-4444-4444-444444444444")
+		broker.Close()
+		if err != nil || got != want {
+			t.Errorf("broker %q: got %q (err %v), want %q", brokerStatus, got, err, want)
+		}
+	}
+}
