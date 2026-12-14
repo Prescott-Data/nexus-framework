@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/migrate"
@@ -725,5 +726,25 @@ func TestAccountsDefaultAndLabelOnlyOnAccountsInUse(t *testing.T) {
 	got, err := repo.GetAccount(context.Background(), accB)
 	if err != nil || got.RevokedAt == nil || got.IsDefault {
 		t.Errorf("GetAccount of a disconnected account: got %+v, %v", got, err)
+	}
+}
+
+// The status a caller is told is read with the consent's link lifetime.
+func TestGetWithProviderReadsWhenAConsentLapses(t *testing.T) {
+	db, _ := freshDB(t, false)
+	provider := seedProvider(t, db)
+	var id uuid.UUID
+	if err := db.QueryRow(`
+		INSERT INTO connections (workspace_id, provider_id, return_url, expires_at)
+		VALUES ('ws', $1, 'https://app.test/back', NOW() - INTERVAL '1 minute')
+		RETURNING id`, provider).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := NewConnectionRepository(db).GetWithProvider(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := conn.StatusAt(time.Now()); got != "expired" {
+		t.Fatalf("lapsed pending consent reads %q, want expired", got)
 	}
 }

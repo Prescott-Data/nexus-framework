@@ -80,6 +80,7 @@ func TestCheckConnectionReportsTheBrokersState(t *testing.T) {
 		"attention":  "failed",
 		"revoked":    "failed",
 		"superseded": "failed",
+		"expired":    "failed",
 	} {
 		broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

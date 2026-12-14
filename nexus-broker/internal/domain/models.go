@@ -22,6 +22,16 @@ type Connection struct {
 	HealthStatus      string
 }
 
+// StatusAt is the connection's status as a caller should read it at now: a
+// pending consent whose link has lapsed can no longer be completed (the
+// callback reads only unexpired pending rows), so it is "expired", not pending.
+func (c Connection) StatusAt(now time.Time) string {
+	if c.Status == "pending" && !c.ExpiresAt.IsZero() && now.After(c.ExpiresAt) {
+		return "expired"
+	}
+	return c.Status
+}
+
 // ConnectionWithProvider joins connection and basic provider info
 type ConnectionWithProvider struct {
 	Connection
