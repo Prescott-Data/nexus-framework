@@ -212,6 +212,23 @@ func TestEffectiveBaseURL(t *testing.T) {
 	if got := effectiveBaseURL("", map[string]interface{}{}); got != "" {
 		t.Fatalf("expected empty, got %q", got)
 	}
+	// A template over the account's own address.
+	tmpl := "{instance_url}/services/data/{version}"
+	if got := effectiveBaseURL(tmpl, map[string]interface{}{"instance_url": "https://acme.my.salesforce.com/", "version": "v59.0"}); got != "https://acme.my.salesforce.com/services/data/v59.0" {
+		t.Fatalf("template not filled, got %q", got)
+	}
+	// An opening placeholder must hold an absolute http(s) URL.
+	if got := effectiveBaseURL(tmpl, map[string]interface{}{"instance_url": "javascript:alert(1)", "version": "v59.0"}); got != "" {
+		t.Fatalf("a non-URL origin must give no address, got %q", got)
+	}
+	// Any other placeholder is one path segment.
+	if got := effectiveBaseURL("https://api.example.com/{id}", map[string]interface{}{"id": "../admin"}); got != "https://api.example.com/..%2Fadmin" {
+		t.Fatalf("a value must stay one segment, got %q", got)
+	}
+	// Unfilled: no address, and never the user-supplied base_url instead.
+	if got := effectiveBaseURL("https://api.example.com/{id}", map[string]interface{}{"base_url": "https://elsewhere.example.com"}); got != "" {
+		t.Fatalf("an unfilled template must give no address, got %q", got)
+	}
 }
 
 func TestIsValidBaseURL(t *testing.T) {

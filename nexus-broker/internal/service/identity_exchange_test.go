@@ -72,7 +72,7 @@ func exchangeWithIdentity(t *testing.T, userinfoStatus *int, expect func(connRep
 	tokenRepo.On("Upsert", mock.Anything, mock.MatchedBy(func(tok *domain.Token) bool { return tok.ConnectionID == connID })).Return(nil)
 	expect(connRepo, tokenRepo, connID, providerID)
 
-	_, _, err = svc.ExchangeCodeForTokens(context.Background(), state, "code", "", "")
+	_, _, err = svc.ExchangeCodeForTokens(context.Background(), state, "code", "", "", nil)
 	require.NoError(t, err)
 	connRepo.AssertExpectations(t)
 }

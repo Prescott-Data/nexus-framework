@@ -190,6 +190,11 @@ func (w *HealthWorker) checkReachability(ctx context.Context, p Profile) (string
 	if targetURL == "" {
 		return "unknown", "No API Base URL or User Info Endpoint configured for reachability check"
 	}
+	if strings.Contains(targetURL, "{") {
+		// A template over each account's own address (or credential): there is
+		// no one provider-wide URL to probe.
+		return "unknown", "The address is filled per connection (it differs for each account); nothing provider-wide to probe"
+	}
 
 	// Try a HEAD request first, some APIs might reject it with 405 Method Not Allowed,
 	// but even a 405 indicates the server is up.

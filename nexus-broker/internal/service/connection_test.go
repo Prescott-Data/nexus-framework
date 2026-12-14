@@ -826,7 +826,7 @@ func TestConnectionService_Refresh_JSONBody_BasicAuth(t *testing.T) {
 func TestConnectionService_ExchangeCodeForTokens_InvalidState(t *testing.T) {
 	_, _, _, svc := setupTestService(t)
 
-	_, _, err := svc.ExchangeCodeForTokens(context.Background(), "bad-state", "some-code", "", "")
+	_, _, err := svc.ExchangeCodeForTokens(context.Background(), "bad-state", "some-code", "", "", nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid state")
@@ -889,7 +889,7 @@ func TestConnectionService_ExchangeCodeForTokens_Success(t *testing.T) {
 	accountID := uuid.New()
 	connRepo.On("Activate", mock.Anything, connID, "ws-exchange", providerID, (*domain.AccountIdentity)(nil), (*domain.IdentifiedAccount)(nil)).Return(accountID, nil)
 
-	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-xyz", "", "")
+	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-xyz", "", "", nil)
 
 	assert.NoError(t, err)
 	assert.Contains(t, returnURL, "http://app.example.com/done")
@@ -975,7 +975,7 @@ func TestConnectionService_ExchangeCodeForTokens_JSONBody_BasicAuth(t *testing.T
 
 	connRepo.On("Activate", mock.Anything, connID, "ws-notion", providerID, (*domain.AccountIdentity)(nil), (*domain.IdentifiedAccount)(nil)).Return(uuid.New(), nil)
 
-	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-notion", "", "")
+	returnURL, _, err := svc.ExchangeCodeForTokens(context.Background(), signedState, "auth-code-notion", "", "", nil)
 
 	assert.NoError(t, err)
 	assert.Contains(t, returnURL, "status=success")
@@ -1051,7 +1051,7 @@ func TestConnectionService_ExchangeCodeForTokens_ExplicitEndpointSkipsDiscovery(
 	connRepo.On("Activate", mock.Anything, connID, "ws-explicit", providerID, (*domain.AccountIdentity)(nil), (*domain.IdentifiedAccount)(nil)).Return(uuid.New(), nil)
 
 	_, _, err = svc.ExchangeCodeForTokens(
-		context.Background(), signedState, "auth-code-xyz", "", "",
+		context.Background(), signedState, "auth-code-xyz", "", "", nil,
 	)
 
 	assert.NoError(t, err)
