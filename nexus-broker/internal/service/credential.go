@@ -149,6 +149,16 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 	return returnURL.String(), nil
 }
 
+// RefreshRefused reports whether a token endpoint's answer to a refresh
+// refused the grant (RFC 6749 §5.2: 400 invalid_grant / invalid_request, 401
+// invalid_client): only then must the person consent again. An endpoint that
+// cannot be reached (no status), answers 5xx, asks the caller to slow down
+// (429) or narrows scopes (403) says nothing about the grant; the connection
+// stays as it is (ConnectionHealthWorker reads refreshes the same way).
+func RefreshRefused(statusCode int) bool {
+	return statusCode == http.StatusBadRequest || statusCode == http.StatusUnauthorized
+}
+
 func (s *connectionService) Refresh(ctx context.Context, connectionID uuid.UUID) (*RefreshResponse, error) {
 	conn, err := s.connRepo.GetWithProvider(ctx, connectionID)
 	if err != nil {
@@ -222,7 +232,7 @@ func (s *connectionService) Refresh(ctx context.Context, connectionID uuid.UUID)
 
 		newTokens, statusCode, err := s.refreshTokens(ctx, tokenURL, clientID, clientSecret, refreshToken, p.AuthHeader, useJSONBody)
 		if err != nil {
-			if statusCode >= 400 && statusCode < 500 {
+			if RefreshRefused(statusCode) {
 				s.connRepo.UpdateStatus(ctx, connectionID, "attention")
 			}
 			return &RefreshResponse{StatusCode: statusCode}, fmt.Errorf("refresh failed: %w", err)
