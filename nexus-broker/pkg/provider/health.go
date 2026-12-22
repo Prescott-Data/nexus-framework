@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -153,6 +154,9 @@ func (w *HealthWorker) checkProvider(ctx context.Context, p Profile) (string, st
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// Some token endpoints answer form-encoded unless asked for JSON; the OAuth
+	// error code below is read from a JSON answer.
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := w.client.Do(req)
 	if err != nil {
@@ -165,8 +169,20 @@ func (w *HealthWorker) checkProvider(ctx context.Context, p Profile) (string, st
 	bodyStr := string(bodyBytes)
 
 	// If the provider is healthy, it should recognize the valid format but reject the dummy code
-	// Usually this means a 400 Bad Request or 401 Unauthorized with an OAuth error
+	// Usually this means a 400 Bad Request or 401 Unauthorized with an OAuth error.
+	// The same statuses carry a rejection of our own client credentials
+	// (RFC 6749 §5.2 invalid_client / unauthorized_client): that provider is
+	// misconfigured, so the error code decides.
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+		var oauthErr struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(bodyBytes, &oauthErr) == nil {
+			switch oauthErr.Error {
+			case "invalid_client", "unauthorized_client":
+				return "unhealthy", fmt.Sprintf("Token endpoint rejected the client credentials (%s); check the client ID and secret registered for this provider", oauthErr.Error)
+			}
+		}
 		return "healthy", "Token endpoint reachable and returning expected OAuth error"
 	}
 
