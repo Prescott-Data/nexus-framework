@@ -180,3 +180,75 @@ func TestHealthWorker_CheckProvider_MissingClientSecret_FailsClosed(t *testing.T
 	assert.Contains(t, msg, "client_secret is missing")
 	assert.False(t, contacted, "the token endpoint must not be contacted without a secret")
 }
+
+// A provider that rejects our client credentials answers invalid_client (RFC 6749
+// §5.2), often with 401. That is a misconfigured provider, not a healthy one: the
+// status code alone cannot tell it apart from the expected rejection of the dummy
+// code, so the probe reads the OAuth error code.
+func TestHealthWorker_CheckProvider_RejectedClientCredentialsAreUnhealthy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"invalid_client_401", http.StatusUnauthorized, `{"error": "invalid_client", "error_description": "Client authentication failed"}`},
+		{"invalid_client_400", http.StatusBadRequest, `{"error": "invalid_client"}`},
+		{"unauthorized_client_400", http.StatusBadRequest, `{"error": "unauthorized_client"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			status, msg := NewHealthWorker(nil, time.Minute).checkProvider(context.Background(), Profile{
+				AuthType:     "oauth2",
+				TokenURL:     stringPtr(server.URL),
+				ClientID:     stringPtr("test-client"),
+				ClientSecret: stringPtr("wrong-secret"),
+			})
+
+			assert.Equal(t, "unhealthy", status)
+			assert.Contains(t, msg, "rejected the client credentials")
+		})
+	}
+}
+
+// The probe asks for a JSON answer so the OAuth error code can be read; some
+// token endpoints answer form-encoded unless asked.
+func TestHealthWorker_CheckProvider_AsksForJSON(t *testing.T) {
+	var accept string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accept = r.Header.Get("Accept")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error": "invalid_grant"}`))
+	}))
+	defer server.Close()
+
+	status, _ := NewHealthWorker(nil, time.Minute).checkProvider(context.Background(), Profile{
+		AuthType: "oauth2",
+		TokenURL: stringPtr(server.URL),
+	})
+
+	assert.Equal(t, "healthy", status)
+	assert.Equal(t, "application/json", accept)
+}
+
+// A 400/401 whose body carries no readable OAuth error code still shows a live
+// token endpoint; that reading is unchanged.
+func TestHealthWorker_CheckProvider_UnreadableRejectionStaysHealthy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`bad request`))
+	}))
+	defer server.Close()
+
+	status, _ := NewHealthWorker(nil, time.Minute).checkProvider(context.Background(), Profile{
+		AuthType: "oauth2",
+		TokenURL: stringPtr(server.URL),
+	})
+
+	assert.Equal(t, "healthy", status)
+}

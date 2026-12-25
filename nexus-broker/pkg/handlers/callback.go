@@ -484,7 +484,7 @@ func (h *CallbackHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		h.metricRefreshError.Inc()
-		if res != nil && res.StatusCode >= 400 && res.StatusCode < 500 {
+		if res != nil && service.RefreshRefused(res.StatusCode) {
 			h.logAuditEvent(&connectionID, "token_refresh_fatal", map[string]string{"error": err.Error(), "status_code": fmt.Sprintf("%d", res.StatusCode)}, r)
 			httputil.WriteJSON(w, http.StatusConflict, map[string]string{
 				"error":  "attention_required",

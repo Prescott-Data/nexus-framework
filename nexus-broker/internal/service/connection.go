@@ -526,8 +526,8 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 			return nil, "", ErrConflict("attention_required", "SAML assertion has expired. The user must re-authenticate.")
 		}
 		if conn.AuthType == "oauth2" || conn.AuthType == "" {
-			if _, refreshErr := s.Refresh(ctx, connectionID); refreshErr != nil {
-				return nil, "", ErrConflict("token_expired", "Token has expired and could not be refreshed. Re-authentication is required.")
+			if refreshed, refreshErr := s.Refresh(ctx, connectionID); refreshErr != nil {
+				return nil, "", refreshFailure(refreshed, refreshErr)
 			}
 			token, err = s.tokenRepo.Get(ctx, connectionID)
 			if err != nil {
@@ -838,4 +838,26 @@ func (s *connectionService) loginHintFor(ctx context.Context, accountID, workspa
 		return *account.ExternalID, nil
 	}
 	return "", nil
+}
+
+// refreshFailure answers a token fetch whose expired token could not be
+// refreshed. The provider refusing the grant, or no refresh token to offer,
+// needs the person's consent again (409 token_expired); a revoked connection
+// stays gone (410). Anything else (the token endpoint unreachable, 5xx, 429,
+// the broker's own dependencies) leaves the connection as it is: the fetch is
+// unavailable now and is tried again (503 token_refresh_unavailable).
+func refreshFailure(refreshed *RefreshResponse, err error) error {
+	var svcErr *ServiceError
+	if errors.As(err, &svcErr) {
+		switch {
+		case svcErr.HTTPStatus == http.StatusGone:
+			return svcErr
+		case svcErr.Code == "no_refresh_token":
+			return ErrConflict("token_expired", "Token has expired and there is no refresh token. Re-authentication is required.")
+		}
+	}
+	if refreshed != nil && RefreshRefused(refreshed.StatusCode) {
+		return ErrConflict("token_expired", "Token has expired and the provider refused its refresh. Re-authentication is required.")
+	}
+	return NewServiceError(http.StatusServiceUnavailable, err, "token_refresh_unavailable", "Token has expired and could not be refreshed now; the connection is kept. Try again shortly.")
 }
