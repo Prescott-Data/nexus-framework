@@ -83,11 +83,11 @@ func parseJWTBearerCredentials(raw json.RawMessage) (*jwtBearerCredentials, *rsa
 			domains = append(domains, d)
 		}
 	}
-	if len(domains) == 0 {
-		return nil, nil, ErrBadRequest("allowed_subject_domains_required", "credentials.allowed_subject_domains must name at least one domain")
-	}
+	// No domains: the key is delegated to no one. It acts as itself, or as
+	// the integration user its admin configured (subject), and every subject
+	// a caller names is refused.
 	c.AllowedSubjectDomains = domains
-	if c.Subject != "" && !subjectAllowed(c.Subject, domains) {
+	if c.Subject != "" && len(domains) > 0 && !subjectAllowed(c.Subject, domains) {
 		return nil, nil, ErrBadRequest("subject_not_allowed", "credentials.subject is not in an allowed subject domain")
 	}
 	return &c, key, nil

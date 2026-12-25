@@ -386,7 +386,7 @@ components:
             allowed_subject_domains:
               type: array
               items: { type: string }
-              description: At least one; lowercased. A subject's domain must equal one exactly.
+              description: Lowercased. A requested subject's domain must equal one exactly. Empty or absent delegates to no one - the key acts as itself or as its default subject, and every requested subject is refused.
             subject:
               type: string
               description: >
@@ -795,7 +795,7 @@ paths:
           description: >
             missing_fields, invalid_provider_id, interactive_provider (the profile connects through
             consent), credentials_not_supported, credentials_required, invalid_credentials,
-            issuer_required, invalid_key, allowed_subject_domains_required, invalid_subject_domain,
+            issuer_required, invalid_key, invalid_subject_domain,
             subject_not_allowed (the default subject), invalid_json
         '403':
           description: >

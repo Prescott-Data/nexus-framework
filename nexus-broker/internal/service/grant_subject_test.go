@@ -144,7 +144,6 @@ func TestParseJWTBearerCredentials(t *testing.T) {
 		"EC key":             {good(pkcs8PEM(t, ecKey)), "invalid_key"},
 		"no key":             {`{"issuer":"svc","allowed_subject_domains":["example.test"]}`, "invalid_key"},
 		"no issuer":          {`{"private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":["example.test"]}`, "issuer_required"},
-		"no domains":         {`{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":[]}`, "allowed_subject_domains_required"},
 		"domain with @":      {`{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":["@example.test"]}`, "invalid_subject_domain"},
 		"blank domain":       {`{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":["  "]}`, "invalid_subject_domain"},
 		"default not in":     {`{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":["example.test"],"subject":"x@other.test"}`, "subject_not_allowed"},
@@ -158,6 +157,33 @@ func TestParseJWTBearerCredentials(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "PRIVATE KEY") {
 			t.Errorf("%s: the key leaked into the error: %v", name, err)
+		}
+	}
+}
+
+// A key delegated to no one acts only as itself, or as the one integration
+// user its admin configured: no subject a caller names is ever allowed.
+func TestParseJWTBearerCredentials_DelegatedToNoOne(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"acting as itself":        `{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `}`,
+		"empty domains":           `{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"allowed_subject_domains":[]}`,
+		"as its integration user": `{"issuer":"svc","private_key":` + mustJSON(pkcs1PEM(key)) + `,"subject":"bot@corp.example"}`,
+	} {
+		creds, _, err := parseJWTBearerCredentials(json.RawMessage(body))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(creds.AllowedSubjectDomains) != 0 {
+			t.Fatalf("%s: domains %v, want none", name, creds.AllowedSubjectDomains)
+		}
+		for _, asked := range []string{"bot@corp.example", "ada@corp.example"} {
+			if subjectAllowed(asked, creds.AllowedSubjectDomains) {
+				t.Fatalf("%s: a caller may name %s", name, asked)
+			}
 		}
 	}
 }
