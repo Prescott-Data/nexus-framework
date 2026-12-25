@@ -106,6 +106,7 @@ func (s *connectionService) RevokeConnection(ctx context.Context, req RevokeRequ
 	// timestamp or a reset provider_revoked would make the confirmation this
 	// endpoint promises worthless.
 	if conn.Status == StatusRevoked {
+		s.grants.dropConnection(conn.ID)
 		s.applyPriorRevocation(ctx, result)
 		return result, nil
 	}
@@ -164,6 +165,10 @@ func (s *connectionService) RevokeConnection(ctx context.Context, req RevokeRequ
 	}
 
 	result.TokenDeleted = true
+	// Tokens minted for subjects die with the connection. (Token requests
+	// check the status before the cache, so another replica's cache is
+	// refused too.)
+	s.grants.dropConnection(conn.ID)
 	if result.AlreadyRevoked {
 		// The winner's record is authoritative; report it rather than this
 		// call's own outcome.

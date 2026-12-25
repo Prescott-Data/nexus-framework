@@ -83,6 +83,8 @@ type connectionService struct {
 	// agentRepo is optional. When present, revoking a connection also closes the
 	// agent sessions that were issued against it.
 	agentRepo sessionCloser
+	// grants caches tokens minted per subject (jwt_bearer, token_exchange).
+	grants *grantCache
 }
 
 // ConnectionServiceOption customises an optional dependency of the service.
@@ -145,6 +147,7 @@ func NewConnectionService(
 		stateKey:             stateKey,
 		httpClient:           httpClient,
 		probeClient:          newProbeClient(),
+		grants:               newGrantCache(defaultGrantCacheEntries),
 		enforceReturnURL:     enforceReturnURL,
 		allowedReturnDomains: allowedReturnDomains,
 	}
@@ -521,8 +524,15 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 			return nil, "", err
 		}
 		return response, conn.ProviderName, nil
-	case provider.AuthTypeJWTBearer, provider.AuthTypeTokenExchange:
-		return nil, "", ErrBadRequest("unsupported_auth_type", "Unsupported provider auth_type")
+	case provider.AuthTypeJWTBearer:
+		// No subject named: the default subject, or the issuer itself.
+		grant, err := s.mintJWTBearer(ctx, conn, "")
+		if err != nil {
+			return nil, "", err
+		}
+		return grant.Response, conn.ProviderName, nil
+	case provider.AuthTypeTokenExchange:
+		return nil, "", subjectTokenRequired()
 	}
 
 	token, err := s.tokenRepo.Get(ctx, connectionID)

@@ -326,6 +326,11 @@ func (s *connectionService) CreateMachineConnection(ctx context.Context, req Cre
 
 	var stored map[string]interface{}
 	var expiresAt *time.Time
+	// proof is a token minted for a subject at creation, cached under
+	// proofKey once the connection exists.
+	var proof map[string]interface{}
+	var proofKey string
+	var proofExpiry time.Time
 	switch p.AuthType {
 	case provider.AuthTypeClientCredentials:
 		if hasCredentials {
@@ -341,6 +346,35 @@ func (s *connectionService) CreateMachineConnection(ctx context.Context, req Cre
 		}
 		exp := grantExpiry(tokens, time.Now())
 		stored, expiresAt = tokens, &exp
+	case provider.AuthTypeJWTBearer:
+		creds, key, err := parseJWTBearerCredentials(req.Credentials)
+		if err != nil {
+			return nil, err
+		}
+		if creds.Subject != "" {
+			// Acting as the integration user: proven once before storing.
+			_, client, err := s.grantClientFor(ctx, providerID, req.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			tokens, err := s.jwtBearerGrant(ctx, client, creds, key, creds.Subject, scopes)
+			if err != nil {
+				return nil, err
+			}
+			proof, proofKey, proofExpiry = tokens, subjectCacheKey(creds.Subject), grantExpiry(tokens, time.Now())
+		}
+		raw, err := json.Marshal(creds)
+		if err != nil {
+			return nil, ErrInternalWithErr(err, "credential_marshal_failed", "Failed to serialize the credential")
+		}
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			return nil, ErrInternalWithErr(err, "credential_marshal_failed", "Failed to serialize the credential")
+		}
+	case provider.AuthTypeTokenExchange:
+		if hasCredentials {
+			return nil, ErrBadRequest("credentials_not_supported", "token_exchange connections take no credentials; each token request brings its subject_token")
+		}
+		stored = map[string]interface{}{}
 	default:
 		return nil, ErrBadRequest("unsupported_auth_type", "Unsupported provider auth_type")
 	}
@@ -386,6 +420,9 @@ func (s *connectionService) CreateMachineConnection(ctx context.Context, req Cre
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if proof != nil {
+		s.grants.put(connID, proofKey, proof, proofExpiry, proofExpiry.Add(-grantExpirySkew))
 	}
 
 	return &MachineConnection{
@@ -469,6 +506,19 @@ func (s *connectionService) MintToken(ctx context.Context, connectionID uuid.UUI
 	hasSubject, hasSubjectToken := req.Subject != "", req.SubjectToken != ""
 
 	switch conn.AuthType {
+	case provider.AuthTypeJWTBearer:
+		if hasSubjectToken {
+			return nil, ErrBadRequest("subject_not_supported", "A jwt_bearer connection acts as a subject; it takes no subject_token")
+		}
+		return s.mintJWTBearer(ctx, conn, req.Subject)
+	case provider.AuthTypeTokenExchange:
+		if hasSubject {
+			return nil, ErrBadRequest("subject_not_supported", "A token_exchange connection exchanges a subject_token; it takes no subject")
+		}
+		if !hasSubjectToken {
+			return nil, subjectTokenRequired()
+		}
+		return s.mintTokenExchange(ctx, conn, req)
 	default:
 		// Interactive and static connections, and client credentials: the
 		// credential is the connection's own, served as GET serves it.
