@@ -59,18 +59,22 @@ func (r *connectionRepository) GetPending(ctx context.Context, id uuid.UUID) (*d
 
 func (r *connectionRepository) GetWithProvider(ctx context.Context, id uuid.UUID) (*domain.ConnectionWithProvider, error) {
 	var conn domain.ConnectionWithProvider
+	var expiresAt sql.NullTime
 	err := r.db.QueryRowContext(ctx, `
 		SELECT c.id, c.workspace_id, c.provider_id, c.status, c.scopes, c.return_url,
 		       p.name, p.auth_type, COALESCE(p.auth_header, ''), COALESCE(p.api_base_url, ''), COALESCE(p.user_info_endpoint, ''), p.params,
-		       COALESCE(c.health_status, 'unknown')
+		       COALESCE(c.health_status, 'unknown'), c.expires_at
 		FROM connections c
 		JOIN provider_profiles p ON p.id = c.provider_id
 		WHERE c.id = $1`, id).
 		Scan(&conn.ID, &conn.WorkspaceID, &conn.ProviderID, &conn.Status, pq.Array(&conn.Scopes), &conn.ReturnURL,
 			&conn.ProviderName, &conn.AuthType, &conn.AuthHeader, &conn.APIBaseURL, &conn.UserInfoEndpoint, &conn.ProviderParams,
-			&conn.HealthStatus)
+			&conn.HealthStatus, &expiresAt)
 	if err != nil {
 		return nil, err
+	}
+	if expiresAt.Valid {
+		conn.ExpiresAt = expiresAt.Time
 	}
 	return &conn, nil
 }

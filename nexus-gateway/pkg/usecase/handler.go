@@ -403,9 +403,12 @@ func (h *Handler) connectionStatus(ctx context.Context, connectionID string) (st
 		if json.NewDecoder(resp.Body).Decode(&body) != nil || body.Status == "" {
 			return "", false
 		}
-		if body.Status == "active" {
-			return "active", true
+		switch body.Status {
+		case "active", "pending":
+			// Pending: the person has not finished the consent yet.
+			return body.Status, true
 		}
+		// Failed, attention, revoked, superseded: no wait makes it active.
 		return "failed", true
 	case http.StatusNotFound:
 		var body struct {

@@ -148,7 +148,7 @@ func main() {
 			if err != nil {
 				return "", err
 			}
-			return conn.Status, nil
+			return conn.StatusAt(time.Now()), nil
 		},
 		ConnectionOwner: func(ctx context.Context, id uuid.UUID) (string, error) {
 			conn, err := connRepo.GetWithProvider(ctx, id)
