@@ -169,6 +169,9 @@ func (s *connectionService) CreateConsentSpec(ctx context.Context, req CreateCon
 		}
 		return nil, ErrNotFoundWithErr(err, "provider_not_found", "Provider not found")
 	}
+	if err := refuseUnownedProfile(p.OwnerWorkspace, req.WorkspaceID); err != nil {
+		return nil, err
+	}
 
 	if len(req.Scopes) == 0 {
 		// Nothing asked for: ask for what the provider was registered with, not an empty scope.
@@ -328,6 +331,10 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 	p, err := s.providerStore.GetProfile(conn.ProviderID)
 	if err != nil {
 		return "", false, ErrInternalWithErr(err, "provider_not_found", "Provider not found")
+	}
+	if err := refuseUnownedProfile(p.OwnerWorkspace, stateData.WorkspaceID); err != nil {
+		s.connRepo.UpdateStatus(ctx, connID, "failed")
+		return "", false, err
 	}
 	// Resolve before reading any other field: if the referenced version was
 	// retired by a rotation in flight, the resolver reloads the whole row, and
@@ -503,6 +510,9 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 			return nil, "", ErrGone("connection_revoked", "Connection has been revoked. A new connection must be established.")
 		}
 		return nil, "", ErrBadRequest("connection_not_active", "Connection not active")
+	}
+	if err := refuseUnownedProfile(conn.ProviderOwnerWorkspace, conn.WorkspaceID); err != nil {
+		return nil, "", err
 	}
 
 	token, err := s.tokenRepo.Get(ctx, connectionID)

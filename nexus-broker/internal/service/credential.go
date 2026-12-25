@@ -70,6 +70,9 @@ func (s *connectionService) SaveCredential(ctx context.Context, state string, cr
 	if err != nil {
 		return "", ErrNotFoundWithErr(err, "connection_not_found", "Connection not found")
 	}
+	if err := refuseUnownedProfile(conn.ProviderOwnerWorkspace, stateData.WorkspaceID); err != nil {
+		return "", err
+	}
 
 	switch conn.AuthType {
 	case "api_key", "basic_auth":
@@ -170,6 +173,9 @@ func (s *connectionService) Refresh(ctx context.Context, connectionID uuid.UUID)
 			return nil, ErrGone("connection_revoked", "Connection has been revoked. A new connection must be established.")
 		}
 		return nil, ErrBadRequest("connection_not_active", "Connection not active")
+	}
+	if err := refuseUnownedProfile(conn.ProviderOwnerWorkspace, conn.WorkspaceID); err != nil {
+		return nil, err
 	}
 
 	switch conn.AuthType {

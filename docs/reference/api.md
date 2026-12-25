@@ -113,6 +113,14 @@ Internal surface. Called by the Gateway and administrative tooling (`nexus-cli`)
 
 The Broker's OpenAPI spec is at [`nexus-broker/openapi.yaml`](https://github.com/Prescott-Data/nexus-framework/blob/main/nexus-broker/openapi.yaml). It evolves between minor versions — fields and endpoints may change.
 
+### Workspace-owned providers
+
+A workspace may register its own client for a provider (its own OAuth app, its own machine identity): `POST /providers` with `owner_workspace` in the profile (or beside it). Such a profile:
+
+- is used only by connections whose `workspace_id` equals `owner_workspace` exactly; any other workspace is refused with `403 profile_not_owned`, when the connection is created (`POST /auth/consent-spec` with the profile's `provider_id`, `POST /connections`) and again on every token;
+- never appears in `GET /providers`, `/providers/metadata` or `/providers/health`, and is never found by `GET`/`DELETE /providers/by-name/{name}`; its name is unique among its owner's profiles and may equal a global profile's name;
+- is listed by `GET /providers?owner_workspace=X` (full profiles, client secret redacted) and managed by id through `GET`/`PUT`/`PATCH`/`DELETE /providers/{id}`. Ownership is set at registration and does not change.
+
 ### Agent registry endpoints (admin)
 
 | Method | Path | Description |

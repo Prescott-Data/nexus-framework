@@ -63,13 +63,13 @@ func (r *connectionRepository) GetWithProvider(ctx context.Context, id uuid.UUID
 	err := r.db.QueryRowContext(ctx, `
 		SELECT c.id, c.workspace_id, c.provider_id, c.status, c.scopes, c.return_url,
 		       p.name, p.auth_type, COALESCE(p.auth_header, ''), COALESCE(p.api_base_url, ''), COALESCE(p.user_info_endpoint, ''), p.params,
-		       COALESCE(c.health_status, 'unknown'), c.expires_at
+		       COALESCE(c.health_status, 'unknown'), c.expires_at, p.owner_workspace
 		FROM connections c
 		JOIN provider_profiles p ON p.id = c.provider_id
 		WHERE c.id = $1`, id).
 		Scan(&conn.ID, &conn.WorkspaceID, &conn.ProviderID, &conn.Status, pq.Array(&conn.Scopes), &conn.ReturnURL,
 			&conn.ProviderName, &conn.AuthType, &conn.AuthHeader, &conn.APIBaseURL, &conn.UserInfoEndpoint, &conn.ProviderParams,
-			&conn.HealthStatus, &expiresAt)
+			&conn.HealthStatus, &expiresAt, &conn.ProviderOwnerWorkspace)
 	if err != nil {
 		return nil, err
 	}
@@ -83,12 +83,12 @@ func (r *connectionRepository) GetWithProvider(ctx context.Context, id uuid.UUID
 const connectionWithProviderCols = `
 		c.id, c.workspace_id, c.provider_id, c.status, c.scopes, c.return_url,
 		p.name, p.auth_type, COALESCE(p.auth_header, ''), COALESCE(p.api_base_url, ''), COALESCE(p.user_info_endpoint, ''), p.params,
-		COALESCE(c.health_status, 'unknown')`
+		COALESCE(c.health_status, 'unknown'), p.owner_workspace`
 
 func scanConnectionWithProvider(row interface{ Scan(...interface{}) error }, conn *domain.ConnectionWithProvider, extra ...interface{}) error {
 	dest := []interface{}{&conn.ID, &conn.WorkspaceID, &conn.ProviderID, &conn.Status, pq.Array(&conn.Scopes), &conn.ReturnURL,
 		&conn.ProviderName, &conn.AuthType, &conn.AuthHeader, &conn.APIBaseURL, &conn.UserInfoEndpoint, &conn.ProviderParams,
-		&conn.HealthStatus}
+		&conn.HealthStatus, &conn.ProviderOwnerWorkspace}
 	return row.Scan(append(dest, extra...)...)
 }
 
@@ -105,6 +105,7 @@ func (r *connectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Conte
 			JOIN provider_profiles p ON p.id = c.provider_id
 			LEFT JOIN provider_accounts a ON a.id = c.account_id
 			WHERE c.workspace_id = $1 AND p.name = $2 AND c.status = 'active'
+			  AND (p.owner_workspace IS NULL OR p.owner_workspace = c.workspace_id)
 			ORDER BY COALESCE(a.is_default AND a.revoked_at IS NULL, FALSE) DESC, c.updated_at DESC
 			LIMIT 1`, workspaceID, providerName), &conn)
 		if err != nil {
@@ -123,6 +124,7 @@ func (r *connectionRepository) GetActiveByWorkspaceAndProvider(ctx context.Conte
 		JOIN provider_profiles p ON p.id = c.provider_id
 		JOIN provider_accounts a ON a.id = c.account_id
 		WHERE c.workspace_id = $1 AND p.name = $2 AND c.status = 'active'
+			  AND (p.owner_workspace IS NULL OR p.owner_workspace = c.workspace_id)
 		  AND a.revoked_at IS NULL
 		  AND (a.id::text = $3 OR a.external_id = $3 OR a.label = $3)
 		ORDER BY rank, c.updated_at DESC

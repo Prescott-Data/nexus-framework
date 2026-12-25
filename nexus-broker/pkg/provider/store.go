@@ -273,30 +273,35 @@ func (s *Store) dropSecret(id uuid.UUID) error {
 
 // Profile represents a provider profile
 type Profile struct {
-	ID                uuid.UUID        `json:"id" db:"id"`
-	Name              string           `json:"name" db:"name"`
-	Description       string           `json:"description,omitempty" db:"description"`
-	Category          string           `json:"category,omitempty" db:"category"`
-	AuthType          string           `json:"auth_type,omitempty" db:"auth_type"`
-	AuthHeader        string           `json:"auth_header,omitempty" db:"auth_header"`
-	ClientID          *string          `json:"client_id,omitempty" db:"client_id"`
-	ClientSecret      *string          `json:"client_secret,omitempty" db:"client_secret"`
-	AuthURL           *string          `json:"auth_url,omitempty" db:"auth_url"`
-	TokenURL          *string          `json:"token_url,omitempty" db:"token_url"`
-	Issuer            *string          `json:"issuer,omitempty" db:"issuer"`
-	EnableDiscovery   bool             `json:"enable_discovery" db:"enable_discovery"`
-	Scopes            []string         `json:"scopes" db:"scopes"`
-	APIBaseURL        string           `json:"api_base_url,omitempty" db:"api_base_url"`
-	UserInfoEndpoint  string           `json:"user_info_endpoint,omitempty" db:"user_info_endpoint"`
-	Params            *json.RawMessage `json:"params,omitempty" db:"params"`
-	SAMLIdpEntityID   *string          `json:"saml_idp_entity_id,omitempty" db:"saml_idp_entity_id"`
-	SAMLIdpSSOURL     *string          `json:"saml_idp_sso_url,omitempty" db:"saml_idp_sso_url"`
-	SAMLIdpX509Cert   *string          `json:"saml_idp_x509_cert,omitempty" db:"saml_idp_x509_cert"`
-	SAMLSPEntityID    *string          `json:"saml_sp_entity_id,omitempty" db:"saml_sp_entity_id"`
-	DeletedAt         *time.Time       `json:"-" db:"deleted_at"`
-	LastHealthCheckAt *time.Time       `json:"last_health_check_at,omitempty" db:"last_health_check_at"`
-	HealthStatus      string           `json:"health_status" db:"health_status"`
-	HealthMessage     *string          `json:"health_message,omitempty" db:"health_message"`
+	ID               uuid.UUID        `json:"id" db:"id"`
+	Name             string           `json:"name" db:"name"`
+	Description      string           `json:"description,omitempty" db:"description"`
+	Category         string           `json:"category,omitempty" db:"category"`
+	AuthType         string           `json:"auth_type,omitempty" db:"auth_type"`
+	AuthHeader       string           `json:"auth_header,omitempty" db:"auth_header"`
+	ClientID         *string          `json:"client_id,omitempty" db:"client_id"`
+	ClientSecret     *string          `json:"client_secret,omitempty" db:"client_secret"`
+	AuthURL          *string          `json:"auth_url,omitempty" db:"auth_url"`
+	TokenURL         *string          `json:"token_url,omitempty" db:"token_url"`
+	Issuer           *string          `json:"issuer,omitempty" db:"issuer"`
+	EnableDiscovery  bool             `json:"enable_discovery" db:"enable_discovery"`
+	Scopes           []string         `json:"scopes" db:"scopes"`
+	APIBaseURL       string           `json:"api_base_url,omitempty" db:"api_base_url"`
+	UserInfoEndpoint string           `json:"user_info_endpoint,omitempty" db:"user_info_endpoint"`
+	Params           *json.RawMessage `json:"params,omitempty" db:"params"`
+	SAMLIdpEntityID  *string          `json:"saml_idp_entity_id,omitempty" db:"saml_idp_entity_id"`
+	SAMLIdpSSOURL    *string          `json:"saml_idp_sso_url,omitempty" db:"saml_idp_sso_url"`
+	SAMLIdpX509Cert  *string          `json:"saml_idp_x509_cert,omitempty" db:"saml_idp_x509_cert"`
+	SAMLSPEntityID   *string          `json:"saml_sp_entity_id,omitempty" db:"saml_sp_entity_id"`
+	// OwnerWorkspace is the one workspace whose connections may use this
+	// profile (its own client registration). NULL for a global profile, which
+	// every workspace shares and which is the only kind catalogs and name
+	// lookups see.
+	OwnerWorkspace    *string    `json:"owner_workspace,omitempty" db:"owner_workspace"`
+	DeletedAt         *time.Time `json:"-" db:"deleted_at"`
+	LastHealthCheckAt *time.Time `json:"last_health_check_at,omitempty" db:"last_health_check_at"`
+	HealthStatus      string     `json:"health_status" db:"health_status"`
+	HealthMessage     *string    `json:"health_message,omitempty" db:"health_message"`
 
 	// ClientSecretRef names the exact backend secret version this row uses
 	// (SECRET_BACKEND != internal). Written atomically with the row, so a
@@ -419,11 +424,25 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 		return nil, fmt.Errorf("auth_type: unsupported value '%s'", p.AuthType)
 	}
 
+	// An owned profile's name is unique among its owner's profiles; a global
+	// one's among global profiles (migration 23).
+	if p.OwnerWorkspace != nil {
+		owner := strings.TrimSpace(*p.OwnerWorkspace)
+		if owner == "" {
+			p.OwnerWorkspace = nil
+		} else {
+			p.OwnerWorkspace = &owner
+		}
+	}
+
 	// Check for duplicate provider
 	var existingID uuid.UUID
-	checkQuery := `SELECT id FROM provider_profiles WHERE name = $1 AND deleted_at IS NULL LIMIT 1`
-	err := s.db.QueryRow(checkQuery, p.Name).Scan(&existingID)
+	checkQuery := `SELECT id FROM provider_profiles WHERE name = $1 AND owner_workspace IS NOT DISTINCT FROM $2 AND deleted_at IS NULL LIMIT 1`
+	err := s.db.QueryRow(checkQuery, p.Name, p.OwnerWorkspace).Scan(&existingID)
 	if err == nil {
+		if p.OwnerWorkspace != nil {
+			return nil, fmt.Errorf("name: provider with name '%s' already exists for workspace '%s'", p.Name, *p.OwnerWorkspace)
+		}
 		return nil, fmt.Errorf("name: provider with name '%s' already exists", p.Name)
 	}
 	if err != nil && err != sql.ErrNoRows {
@@ -459,8 +478,8 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 
 	query := `
 		INSERT INTO provider_profiles
-		(name, client_id, client_secret, auth_url, token_url, issuer, enable_discovery, scopes, auth_type, auth_header, api_base_url, user_info_endpoint, params, description, category, saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_fingerprint)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+		(name, client_id, client_secret, auth_url, token_url, issuer, enable_discovery, scopes, auth_type, auth_header, api_base_url, user_info_endpoint, params, description, category, saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_fingerprint, owner_workspace)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 		RETURNING id`
 
 	if !s.externalSecrets() || p.ClientSecret == nil {
@@ -470,7 +489,7 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 			p.EnableDiscovery, scopes, p.AuthType, p.AuthHeader,
 			p.APIBaseURL, p.UserInfoEndpoint, p.Params, p.Description, p.Category,
 			p.SAMLIdpEntityID, p.SAMLIdpSSOURL, p.SAMLIdpX509Cert, p.SAMLSPEntityID,
-			fingerprint,
+			fingerprint, p.OwnerWorkspace,
 		).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("database: failed to create provider profile: %w", err)
@@ -486,7 +505,7 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 	// secret does not exist yet, and a crash in between leaves no row behind.
 	id := uuid.New()
 	query = strings.Replace(query, "(name, client_id, client_secret,", "(id, client_secret_ref, name, client_id, client_secret,", 1)
-	query = strings.Replace(query, "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)", "VALUES ($21,$22,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)", 1)
+	query = strings.Replace(query, "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)", "VALUES ($22,$23,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)", 1)
 
 	// The secret is written first so its version reference can go into the
 	// row; the row is still invisible until commit, and a failure before
@@ -511,7 +530,7 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 		p.EnableDiscovery, scopes, p.AuthType, p.AuthHeader,
 		p.APIBaseURL, p.UserInfoEndpoint, p.Params, p.Description, p.Category,
 		p.SAMLIdpEntityID, p.SAMLIdpSSOURL, p.SAMLIdpX509Cert, p.SAMLSPEntityID,
-		fingerprint,
+		fingerprint, p.OwnerWorkspace,
 		id, ref,
 	).Scan(&inserted)
 	if err != nil {
@@ -539,10 +558,10 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 // GetProfile retrieves a provider profile by ID
 func (s *Store) GetProfile(id uuid.UUID) (*Profile, error) {
 	var p Profile
-	query := `SELECT id, name, client_id, client_secret, auth_url, token_url, issuer, enable_discovery, scopes, auth_type, COALESCE(auth_header, ''), COALESCE(api_base_url, ''), COALESCE(user_info_endpoint, ''), params, COALESCE(description, ''), COALESCE(category, ''), last_health_check_at, COALESCE(health_status, 'unknown'), health_message, saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_ref, client_secret_fingerprint FROM provider_profiles WHERE id = $1 AND deleted_at IS NULL`
+	query := `SELECT id, name, client_id, client_secret, auth_url, token_url, issuer, enable_discovery, scopes, auth_type, COALESCE(auth_header, ''), COALESCE(api_base_url, ''), COALESCE(user_info_endpoint, ''), params, COALESCE(description, ''), COALESCE(category, ''), last_health_check_at, COALESCE(health_status, 'unknown'), health_message, saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_ref, client_secret_fingerprint, owner_workspace FROM provider_profiles WHERE id = $1 AND deleted_at IS NULL`
 
 	row := s.db.QueryRow(query, id)
-	err := row.Scan(&p.ID, &p.Name, &p.ClientID, &p.ClientSecret, &p.AuthURL, &p.TokenURL, &p.Issuer, &p.EnableDiscovery, pq.Array(&p.Scopes), &p.AuthType, &p.AuthHeader, &p.APIBaseURL, &p.UserInfoEndpoint, &p.Params, &p.Description, &p.Category, &p.LastHealthCheckAt, &p.HealthStatus, &p.HealthMessage, &p.SAMLIdpEntityID, &p.SAMLIdpSSOURL, &p.SAMLIdpX509Cert, &p.SAMLSPEntityID, &p.ClientSecretRef, &p.ClientSecretFingerprint)
+	err := row.Scan(&p.ID, &p.Name, &p.ClientID, &p.ClientSecret, &p.AuthURL, &p.TokenURL, &p.Issuer, &p.EnableDiscovery, pq.Array(&p.Scopes), &p.AuthType, &p.AuthHeader, &p.APIBaseURL, &p.UserInfoEndpoint, &p.Params, &p.Description, &p.Category, &p.LastHealthCheckAt, &p.HealthStatus, &p.HealthMessage, &p.SAMLIdpEntityID, &p.SAMLIdpSSOURL, &p.SAMLIdpX509Cert, &p.SAMLSPEntityID, &p.ClientSecretRef, &p.ClientSecretFingerprint, &p.OwnerWorkspace)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get provider profile: %w", err)
 	}
@@ -550,7 +569,8 @@ func (s *Store) GetProfile(id uuid.UUID) (*Profile, error) {
 	return &p, nil
 }
 
-// GetProfileByName retrieves a provider profile by name
+// GetProfileByName retrieves a global provider profile by name. A profile
+// owned by a workspace is never found by name: it is addressed by its id.
 func (s *Store) GetProfileByName(name string) (*Profile, error) {
 	// Normalize input to lowercase
 	nameLower := strings.ToLower(name)
@@ -564,7 +584,7 @@ func (s *Store) GetProfileByName(name string) (*Profile, error) {
 		       COALESCE(health_status, 'unknown'), health_message,
 	       saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_ref, client_secret_fingerprint
 		FROM provider_profiles
-		WHERE LOWER(name) = $1 AND deleted_at IS NULL
+		WHERE LOWER(name) = $1 AND deleted_at IS NULL AND owner_workspace IS NULL
 	`
 
 	rows, err := s.db.Query(query, nameLower)
@@ -903,15 +923,16 @@ func (s *Store) DeleteProfile(id uuid.UUID) error {
 	return nil
 }
 
-// DeleteProfileByName soft-deletes ALL provider profiles with the given name
+// DeleteProfileByName soft-deletes ALL global provider profiles with the given
+// name. Profiles owned by a workspace are deleted by id only.
 func (s *Store) DeleteProfileByName(name string) (int64, error) {
 	// The soft delete returns the ids it touched, so a row registered
 	// concurrently under the same name is either deleted here and its secret
 	// dropped below, or left alone entirely; never deleted with its secret
 	// orphaned.
-	query := `UPDATE provider_profiles SET deleted_at = NOW() WHERE name = $1 AND deleted_at IS NULL RETURNING id`
+	query := `UPDATE provider_profiles SET deleted_at = NOW() WHERE name = $1 AND deleted_at IS NULL AND owner_workspace IS NULL RETURNING id`
 	if s.externalSecrets() {
-		query = `UPDATE provider_profiles SET deleted_at = NOW(), client_secret = NULL WHERE name = $1 AND deleted_at IS NULL RETURNING id`
+		query = `UPDATE provider_profiles SET deleted_at = NOW(), client_secret = NULL WHERE name = $1 AND deleted_at IS NULL AND owner_workspace IS NULL RETURNING id`
 	}
 	var deleted []uuid.UUID
 	if err := s.db.Select(&deleted, query, name); err != nil {
@@ -926,7 +947,7 @@ func (s *Store) DeleteProfileByName(name string) (int64, error) {
 	// Rows soft-deleted earlier whose secret may still exist after a backend
 	// failure on a previous attempt, so a retry cleans up.
 	var historical []uuid.UUID
-	if err := s.db.Select(&historical, `SELECT id FROM provider_profiles WHERE name = $1 AND deleted_at IS NOT NULL`, name); err != nil {
+	if err := s.db.Select(&historical, `SELECT id FROM provider_profiles WHERE name = $1 AND deleted_at IS NOT NULL AND owner_workspace IS NULL`, name); err != nil {
 		return rowsAffected, fmt.Errorf("failed to look up deleted provider profiles: %w", err)
 	}
 
@@ -947,10 +968,12 @@ func (s *Store) DeleteProfileByName(name string) (int64, error) {
 	return rowsAffected, nil
 }
 
-// ListProfiles retrieves all non-deleted provider names and IDs
+// ListProfiles retrieves the names and IDs of all non-deleted global
+// providers: the catalog. Profiles owned by a workspace are listed by
+// ListOwnedProfiles only.
 func (s *Store) ListProfiles() ([]ProfileList, error) {
 	var rows []ProfileList
-	query := `SELECT id, name FROM provider_profiles WHERE deleted_at IS NULL ORDER BY created_at DESC`
+	query := `SELECT id, name FROM provider_profiles WHERE deleted_at IS NULL AND owner_workspace IS NULL ORDER BY created_at DESC`
 	if err := s.db.Select(&rows, query); err != nil {
 		return nil, fmt.Errorf("failed to list profiles: %w", err)
 	}
@@ -969,8 +992,43 @@ func (s *Store) GetAllProfiles() ([]Profile, error) {
 		FROM provider_profiles
 		WHERE deleted_at IS NULL
 	`
+	return s.queryProfiles(query)
+}
 
-	rows, err := s.db.Query(query)
+// ListOwnedProfiles retrieves the non-deleted profiles owned by exactly the
+// given workspace (no prefix matching).
+func (s *Store) ListOwnedProfiles(owner string) ([]Profile, error) {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return []Profile{}, nil
+	}
+	query := `
+		SELECT id, name, client_id, client_secret, auth_url, token_url, issuer,
+		       enable_discovery, scopes, auth_type, COALESCE(auth_header, ''),
+		       COALESCE(api_base_url, ''), COALESCE(user_info_endpoint, ''), params,
+		       COALESCE(description, ''), COALESCE(category, ''), last_health_check_at,
+		       COALESCE(health_status, 'unknown'), health_message,
+		       saml_idp_entity_id, saml_idp_sso_url, saml_idp_x509_cert, saml_sp_entity_id, client_secret_ref, client_secret_fingerprint
+		FROM provider_profiles
+		WHERE deleted_at IS NULL AND owner_workspace = $1
+		ORDER BY name
+	`
+	profiles, err := s.queryProfiles(query, owner)
+	if err != nil {
+		return nil, err
+	}
+	for i := range profiles {
+		o := owner
+		profiles[i].OwnerWorkspace = &o
+	}
+	if profiles == nil {
+		profiles = []Profile{}
+	}
+	return profiles, nil
+}
+
+func (s *Store) queryProfiles(query string, args ...interface{}) ([]Profile, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query all profiles: %w", err)
 	}
@@ -1034,13 +1092,14 @@ type ProviderHealthSummary struct {
 	HealthMessage     *string    `json:"health_message,omitempty"`
 }
 
-// GetAllHealthStatuses returns health-only summaries for all active providers.
+// GetAllHealthStatuses returns health-only summaries for all active global
+// providers (an owned profile's health is on GET /providers/{id}).
 // This is a narrow query that avoids selecting sensitive fields (client_secret, params, etc.).
 func (s *Store) GetAllHealthStatuses() ([]ProviderHealthSummary, error) {
 	query := `
 		SELECT id, name, COALESCE(health_status, 'unknown'), last_health_check_at, health_message
 		FROM provider_profiles
-		WHERE deleted_at IS NULL
+		WHERE deleted_at IS NULL AND owner_workspace IS NULL
 	`
 
 	rows, err := s.db.Query(query)
@@ -1070,7 +1129,8 @@ func (s *Store) GetAllHealthStatuses() ([]ProviderHealthSummary, error) {
 	return summaries, nil
 }
 
-// GetMetadata retrieves integration metadata for all providers, grouped by auth_type
+// GetMetadata retrieves integration metadata for all global providers, grouped
+// by auth_type. Profiles owned by a workspace are not in the catalog.
 func (s *Store) GetMetadata() (map[string]map[string]interface{}, error) {
 
 	query := `
@@ -1084,7 +1144,7 @@ func (s *Store) GetMetadata() (map[string]map[string]interface{}, error) {
 			COALESCE(description, '') as description,
 			COALESCE(category, '') as category
 		FROM provider_profiles
-		WHERE deleted_at IS NULL
+		WHERE deleted_at IS NULL AND owner_workspace IS NULL
 		ORDER BY name`
 
 	rows, err := s.db.Query(query)

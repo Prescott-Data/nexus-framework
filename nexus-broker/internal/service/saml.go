@@ -145,6 +145,9 @@ func (s *connectionService) ExchangeSAMLResponse(ctx context.Context, r *http.Re
 	if p.AuthType != "saml" {
 		return "", ErrBadRequest("invalid_auth_type", "Provider is not a SAML provider")
 	}
+	if err := refuseUnownedProfile(p.OwnerWorkspace, stateData.WorkspaceID); err != nil {
+		return "", err
+	}
 
 	sp, err := s.buildSAMLServiceProvider(conn.ProviderID, p)
 	if err != nil {

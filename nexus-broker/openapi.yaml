@@ -83,6 +83,15 @@ components:
         saml_sp_entity_id:
           type: string
           description: SAML SP entity ID used by Nexus. Required when auth_type is saml.
+        owner_workspace:
+          type: string
+          description: |
+            Set on registration only. The one workspace whose connections may use this profile
+            (its own client registration). An owned profile is never listed in the catalog
+            (GET /providers, /providers/metadata, /providers/health) nor found by name
+            (GET /providers/by-name/{name}); it is addressed by its id. Its name is unique
+            among its owner's profiles and may equal a global profile's name. A connection of
+            any other workspace is refused with 403 profile_not_owned (exact match, no prefix).
     ProviderProfilePatch:
       type: object
       properties:
@@ -364,11 +373,22 @@ components:
 paths:
   /providers:
     get:
-      summary: List all providers
+      summary: List global providers, or one workspace's own providers
       security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: query
+          name: owner_workspace
+          required: false
+          schema: { type: string }
+          description: |
+            When present, list exactly this workspace's own profiles (full, client_secret
+            redacted) instead of the global catalog. 400 missing_owner_workspace when empty.
       responses:
         '200':
-          description: List of providers (id and name only)
+          description: |
+            Without owner_workspace: the global providers (id and name only).
+            With owner_workspace: an array of ProviderProfile (client_secret redacted),
+            exactly the profiles that workspace owns.
           content:
             application/json:
               schema:
@@ -390,6 +410,9 @@ paths:
               properties:
                 profile:
                   $ref: '#/components/schemas/ProviderProfile'
+                owner_workspace:
+                  type: string
+                  description: Same as profile.owner_workspace; 400 owner_workspace_conflict when both are given and differ.
       responses:
         '201':
           description: Provider created
@@ -510,6 +533,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConsentSpecResponse'
+        '403':
+          description: profile_not_owned — the provider profile is owned by another workspace.
 
   /auth/callback:
     get:

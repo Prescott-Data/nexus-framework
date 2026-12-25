@@ -41,6 +41,16 @@ type ConnectionWithProvider struct {
 	APIBaseURL       string
 	UserInfoEndpoint string
 	ProviderParams   *json.RawMessage
+	// ProviderOwnerWorkspace is the workspace that owns the connection's
+	// provider profile, or nil for a global profile.
+	ProviderOwnerWorkspace *string
+}
+
+// ProfileUsableBy reports whether a provider profile owned by owner (nil for
+// a global profile) may serve a connection of workspaceID: a global profile
+// serves every workspace, an owned one exactly its owner.
+func ProfileUsableBy(owner *string, workspaceID string) bool {
+	return owner == nil || *owner == workspaceID
 }
 
 // AccountIdentity is which account at the provider a credential belongs to
