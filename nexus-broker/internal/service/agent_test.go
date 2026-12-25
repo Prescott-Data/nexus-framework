@@ -378,3 +378,19 @@ func (m *MockAgentConnectionService) UpdateAccount(context.Context, service.Upda
 func (m *MockAgentConnectionService) RevokeAccount(context.Context, service.RevokeAccountRequest) (*service.RevokeAccountResult, error) {
 	return nil, nil
 }
+
+func (m *MockAgentConnectionService) CreateMachineConnection(ctx context.Context, req service.CreateMachineConnectionRequest) (*service.MachineConnection, error) {
+	args := m.Called(ctx, req)
+	if args.Get(0) != nil {
+		return args.Get(0).(*service.MachineConnection), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *MockAgentConnectionService) MintToken(ctx context.Context, connectionID uuid.UUID, req service.MintTokenRequest) (*service.TokenGrant, error) {
+	args := m.Called(ctx, connectionID, req)
+	if args.Get(0) != nil {
+		return args.Get(0).(*service.TokenGrant), args.Error(1)
+	}
+	return nil, args.Error(1)
+}

@@ -190,6 +190,8 @@ func (h *ProvidersHandler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *ProvidersHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Profile json.RawMessage `json:"profile"`
+		// OwnerWorkspace may be given beside the profile as well as inside it.
+		OwnerWorkspace string `json:"owner_workspace"`
 	}
 
 	// Decode request
@@ -207,6 +209,15 @@ func (h *ProvidersHandler) Register(w http.ResponseWriter, r *http.Request) {
 			"message": "Missing 'profile' key in JSON",
 		})
 		return
+	}
+
+	if owner := strings.TrimSpace(request.OwnerWorkspace); owner != "" {
+		merged, err := withOwnerWorkspace(request.Profile, owner)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, err.code, err.message)
+			return
+		}
+		request.Profile = merged
 	}
 
 	// Register the profile using the store
@@ -248,8 +259,55 @@ func (h *ProvidersHandler) Register(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// List handles GET /providers to list provider ids and names
+type ownerError struct{ code, message string }
+
+// withOwnerWorkspace sets owner_workspace in a profile's JSON, refusing a
+// profile that already names a different owner.
+func withOwnerWorkspace(profile json.RawMessage, owner string) (json.RawMessage, *ownerError) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(profile, &fields); err != nil {
+		return nil, &ownerError{"invalid_json", "'profile' must be a JSON object"}
+	}
+	if raw, ok := fields["owner_workspace"]; ok {
+		var inner *string
+		if err := json.Unmarshal(raw, &inner); err != nil {
+			return nil, &ownerError{"invalid_json", "owner_workspace must be a string"}
+		}
+		if inner != nil && strings.TrimSpace(*inner) != "" && strings.TrimSpace(*inner) != owner {
+			return nil, &ownerError{"owner_workspace_conflict", "owner_workspace beside the profile differs from the one inside it"}
+		}
+	}
+	encoded, _ := json.Marshal(owner)
+	fields["owner_workspace"] = encoded
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		return nil, &ownerError{"invalid_json", "Invalid profile"}
+	}
+	return merged, nil
+}
+
+// List handles GET /providers to list provider ids and names: the global
+// catalog. With ?owner_workspace=X it lists exactly X's own profiles instead,
+// in full and redacted.
 func (h *ProvidersHandler) List(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("owner_workspace") {
+		owner := strings.TrimSpace(r.URL.Query().Get("owner_workspace"))
+		if owner == "" {
+			httputil.WriteError(w, http.StatusBadRequest, "missing_owner_workspace", "owner_workspace must not be empty")
+			return
+		}
+		profiles, err := h.store.ListOwnedProfiles(owner)
+		if err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "list_failed", "Failed to list providers")
+			return
+		}
+		out := make([]*provider.Profile, 0, len(profiles))
+		for i := range profiles {
+			out = append(out, profiles[i].Redacted())
+		}
+		httputil.WriteJSON(w, http.StatusOK, out)
+		return
+	}
 	rows, err := h.store.ListProfiles()
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "list_failed", "Failed to list providers")

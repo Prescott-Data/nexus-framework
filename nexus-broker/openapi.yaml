@@ -31,8 +31,15 @@ components:
           description: Unique slug for the provider (e.g. "google", "github")
         auth_type:
           type: string
-          enum: [oauth2, saml, api_key, basic_auth, header, query_param, hmac_payload, aws_sigv4]
+          enum: [oauth2, saml, api_key, basic_auth, header, query_param, hmac_payload, aws_sigv4, client_credentials, jwt_bearer, token_exchange]
           default: oauth2
+          description: |
+            client_credentials, jwt_bearer and token_exchange are machine grants: their connections
+            are created with POST /connections, without a browser. They require token_url
+            (client_credentials also client_id and client_secret) and read params keys audience,
+            resource, token_endpoint_auth_method (client_secret_basic, the default, or
+            client_secret_post) and subject_token_type (token_exchange; default
+            urn:ietf:params:oauth:token-type:jwt).
         auth_header:
           type: string
           enum: [client_secret_post, client_secret_basic]
@@ -83,6 +90,15 @@ components:
         saml_sp_entity_id:
           type: string
           description: SAML SP entity ID used by Nexus. Required when auth_type is saml.
+        owner_workspace:
+          type: string
+          description: |
+            Set on registration only. The one workspace whose connections may use this profile
+            (its own client registration). An owned profile is never listed in the catalog
+            (GET /providers, /providers/metadata, /providers/health) nor found by name
+            (GET /providers/by-name/{name}); it is addressed by its id. Its name is unique
+            among its owner's profiles and may equal a global profile's name. A connection of
+            any other workspace is refused with 403 profile_not_owned (exact match, no prefix).
     ProviderProfilePatch:
       type: object
       properties:
@@ -95,7 +111,7 @@ components:
           description: Unique slug for the provider (e.g. "google", "github")
         auth_type:
           type: string
-          enum: [oauth2, saml, api_key, basic_auth, header, query_param, hmac_payload, aws_sigv4]
+          enum: [oauth2, saml, api_key, basic_auth, header, query_param, hmac_payload, aws_sigv4, client_credentials, jwt_bearer, token_exchange]
         auth_header:
           type: string
           enum: [client_secret_post, client_secret_basic]
@@ -344,6 +360,78 @@ components:
         message: { type: string }
       required: [code, message]
 
+    MachineConnectionRequest:
+      type: object
+      required: [workspace_id, provider_id]
+      properties:
+        workspace_id: { type: string }
+        provider_id: { type: string, format: uuid, description: A global profile, or one owned by exactly workspace_id. }
+        scopes:
+          type: array
+          items: { type: string }
+          description: Defaults to the profile's scopes.
+        account_label:
+          type: string
+          description: >
+            Names the identity. Connections created with the same label are one account (the newest
+            supersedes the last); without a label the connection is the workspace's default account
+            for the provider.
+        credentials:
+          type: object
+          description: jwt_bearer only (400 credentials_not_supported for the other grants). Stored encrypted; never returned.
+          properties:
+            issuer: { type: string, description: The assertion's iss. }
+            private_key: { type: string, description: RSA private key in PEM, PKCS#1 or PKCS#8. }
+            key_id: { type: string, description: Sent as the assertion header's kid. }
+            allowed_subject_domains:
+              type: array
+              items: { type: string }
+              description: Lowercased. A requested subject's domain must equal one exactly. Empty or absent delegates to no one - the key acts as itself or as its default subject, and every requested subject is refused.
+            subject:
+              type: string
+              description: >
+                Default subject (act as an integration user). When given, a token is minted for it once
+                as proof before anything is stored.
+
+    MachineConnection:
+      type: object
+      properties:
+        connection_id: { type: string, format: uuid }
+        status: { type: string, enum: [active] }
+        provider_name: { type: string }
+        auth_type: { type: string, enum: [client_credentials, jwt_bearer, token_exchange] }
+        scopes:
+          type: array
+          items: { type: string }
+        account_id: { type: string, format: uuid }
+        account_label: { type: string }
+
+    MintTokenRequest:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: jwt_bearer only. An email whose domain is exactly one of the connection's allowed_subject_domains.
+        subject_token:
+          type: string
+          description: token_exchange only (required there). Never stored; tokens are cached under its SHA-256.
+        subject_token_type:
+          type: string
+          description: token_exchange only. Defaults to the profile's params.subject_token_type, else urn:ietf:params:oauth:token-type:jwt.
+
+    GrantErrorResponse:
+      type: object
+      description: The error envelope of a refused grant.
+      properties:
+        error: { type: string, enum: [grant_refused] }
+        message: { type: string }
+        details:
+          type: object
+          properties:
+            provider_error:
+              type: string
+              description: The provider's OAuth error code (RFC 6749 §5.2), e.g. invalid_grant, invalid_client, unauthorized_client, access_denied, invalid_scope; http_<status> when it gave none.
+
     MetadataResponse:
       type: object
       description: Grouped provider metadata
@@ -364,11 +452,22 @@ components:
 paths:
   /providers:
     get:
-      summary: List all providers
+      summary: List global providers, or one workspace's own providers
       security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: query
+          name: owner_workspace
+          required: false
+          schema: { type: string }
+          description: |
+            When present, list exactly this workspace's own profiles (full, client_secret
+            redacted) instead of the global catalog. 400 missing_owner_workspace when empty.
       responses:
         '200':
-          description: List of providers (id and name only)
+          description: |
+            Without owner_workspace: the global providers (id and name only).
+            With owner_workspace: an array of ProviderProfile (client_secret redacted),
+            exactly the profiles that workspace owns.
           content:
             application/json:
               schema:
@@ -390,6 +489,9 @@ paths:
               properties:
                 profile:
                   $ref: '#/components/schemas/ProviderProfile'
+                owner_workspace:
+                  type: string
+                  description: Same as profile.owner_workspace; 400 owner_workspace_conflict when both are given and differ.
       responses:
         '201':
           description: Provider created
@@ -510,6 +612,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConsentSpecResponse'
+        '403':
+          description: profile_not_owned — the provider profile is owned by another workspace.
 
   /auth/callback:
     get:
@@ -664,6 +768,47 @@ paths:
                   $ref: '#/components/schemas/ConnectionSummary'
         '400':
           description: Missing workspace_id parameter
+    post:
+      summary: Create a connection that needs no browser sign-in
+      description: |
+        For a provider profile of a machine grant type (client_credentials, jwt_bearer,
+        token_exchange). client_credentials mints a token now as proof and stores it; jwt_bearer
+        validates and stores its credentials, minting once for the default subject when one is
+        given; token_exchange stores nothing but the connection. Nothing is stored when a proof
+        is refused. The connection is listed by GET /connections and revoked by DELETE
+        /connections/{connectionID} like any other. The answer never echoes credentials.
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MachineConnectionRequest'
+      responses:
+        '201':
+          description: The connection, active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineConnection'
+        '400':
+          description: >
+            missing_fields, invalid_provider_id, interactive_provider (the profile connects through
+            consent), credentials_not_supported, credentials_required, invalid_credentials,
+            issuer_required, invalid_key, invalid_subject_domain,
+            subject_not_allowed (the default subject), invalid_json
+        '403':
+          description: >
+            profile_not_owned (the profile belongs to another workspace), or grant_refused (the
+            provider refused the proof grant; details.provider_error carries its OAuth error code)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantErrorResponse'
+        '404':
+          description: provider_not_found
+        '503':
+          description: token_unavailable — the token endpoint did not answer, answered 5xx or 429, or gave no access_token. Nothing was stored.
 
   /connections/resolve:
     get:
@@ -877,7 +1022,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '400':
-          description: Connection is not active (`connection_not_active`)
+          description: Connection is not active (`connection_not_active`), or it is a token_exchange connection (`subject_token_required`; use POST)
+        '403':
+          description: profile_not_owned, or grant_refused when a machine grant's token had to be minted and the provider refused (details.provider_error)
+        '503':
+          description: token_unavailable — a machine grant's token had to be minted and the token endpoint could not issue one now
           content:
             application/json:
               schema:
@@ -897,6 +1046,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+    post:
+      summary: Mint a token, acting as a subject where the grant allows
+      description: |
+        Same answer shape as GET. The subject and subject token travel in the body so they never sit
+        in a URL. The connection's status and owner are checked before any cached token is served.
+        - jwt_bearer: subject optional. When given, its domain (text after the last @, lowercased)
+          must equal an allowed subject domain exactly. Without one, the default subject, or, with no
+          default, an assertion without sub (the issuer acting as itself). Assertion: RS256, kid when
+          key_id, iss, sub, aud = params.audience or token_url, scope, iat, exp = iat+300, jti.
+        - token_exchange: subject_token required (RFC 8693).
+        - client_credentials, oauth2 and static connections: no subject; identical to GET.
+        Tokens minted for a subject are cached in process per (connection, subject) until their expiry
+        less 60 seconds, and dropped when the connection is revoked. GET on a jwt_bearer connection
+        acts as the default subject (or the issuer); on a token_exchange connection it answers 400
+        subject_token_required; on a client_credentials connection it serves the stored token, minting
+        again once it is within 60 seconds of expiry.
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - in: path
+          name: connectionID
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MintTokenRequest'
+      responses:
+        '200':
+          description: Token response (strategy oauth2)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: subject_not_supported, subject_token_required, connection_not_active, invalid_connection_id, invalid_json
+        '403':
+          description: subject_not_allowed, profile_not_owned, grant_refused (details.provider_error), subject_mismatch / subject_required (X-Nexus-Subject binding)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantErrorResponse'
+        '404':
+          description: connection_not_found
+        '409':
+          description: attention_required
+        '410':
+          description: connection_revoked
+        '503':
+          description: token_unavailable — the token endpoint did not answer, answered 5xx or 429. The connection is untouched.
 
   /connections/{connectionID}/refresh:
     post:

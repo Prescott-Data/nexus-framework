@@ -106,8 +106,8 @@ func TestSOC2_CC61_EncryptionAtRest(t *testing.T) {
 	// 2. Mock database expectations — parameterized queries only
 	mock.ExpectQuery("SELECT c.id, c.workspace_id, c.provider_id").
 		WithArgs(connID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "workspace_id", "provider_id", "status", "scopes", "return_url", "name", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "health_status", "expires_at"}).
-			AddRow(connID.String(), "ws-soc2", providerID.String(), "active", "{}", "http://localhost/return", "TestProvider", "api_key", "", validationSrv.URL, "/me", nil, "unknown", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "workspace_id", "provider_id", "status", "scopes", "return_url", "name", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "health_status", "expires_at", "owner_workspace"}).
+			AddRow(connID.String(), "ws-soc2", providerID.String(), "active", "{}", "http://localhost/return", "TestProvider", "api_key", "", validationSrv.URL, "/me", nil, "unknown", nil, nil))
 
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO tokens").

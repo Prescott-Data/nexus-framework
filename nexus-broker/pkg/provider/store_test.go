@@ -34,7 +34,7 @@ func TestRegisterProfile_OAuth2(t *testing.T) {
 
 	// Duplicate check: no rows found
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name = \$1`).
-		WithArgs("test-oauth2-provider").
+		WithArgs("test-oauth2-provider", nil).
 		WillReturnError(sql.ErrNoRows)
 
 	// Mock INSERT query
@@ -61,6 +61,7 @@ func TestRegisterProfile_OAuth2(t *testing.T) {
 			nil,                         // saml_idp_x509_cert
 			nil,                         // saml_sp_entity_id
 			sqlmock.AnyArg(),            // client_secret_fingerprint
+			nil,                         // owner_workspace
 		).
 		WillReturnRows(rows)
 
@@ -99,7 +100,7 @@ func TestRegisterProfile_StaticKey(t *testing.T) {
 	store := NewStore(sqlxDB)
 
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name`).
-		WithArgs("test-api-key-provider").
+		WithArgs("test-api-key-provider", nil).
 		WillReturnError(sql.ErrNoRows)
 
 	rows := sqlmock.NewRows([]string{"id"}).AddRow("b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1")
@@ -125,6 +126,7 @@ func TestRegisterProfile_StaticKey(t *testing.T) {
 			nil,                     // saml_idp_x509_cert
 			nil,                     // saml_sp_entity_id
 			sqlmock.AnyArg(),        // client_secret_fingerprint
+			nil,                     // owner_workspace
 		).
 		WillReturnRows(rows)
 
@@ -209,12 +211,13 @@ func TestGetProfile_NullValues(t *testing.T) {
 	providerID := uuid.New()
 	rows := sqlmock.NewRows([]string{
 		"id", "name", "client_id", "client_secret", "auth_url", "token_url", "issuer",
-		"enable_discovery", "scopes", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "description", "category", "last_health_check_at", "health_status", "health_message", "saml_idp_entity_id", "saml_idp_sso_url", "saml_idp_x509_cert", "saml_sp_entity_id", "client_secret_ref", "client_secret_fingerprint",
+		"enable_discovery", "scopes", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "description", "category", "last_health_check_at", "health_status", "health_message", "saml_idp_entity_id", "saml_idp_sso_url", "saml_idp_x509_cert", "saml_sp_entity_id", "client_secret_ref", "client_secret_fingerprint", "owner_workspace",
 	}).AddRow(
 		providerID.String(), "null-provider", nil, nil, nil, nil, nil,
 		false, []byte("{}"), "api_key", "", "", "", nil, "", "", nil, "unknown", nil, nil, nil, nil, nil,
 		nil, // client_secret_ref
 		nil, // client_secret_fingerprint
+		nil, // owner_workspace
 	)
 
 	mock.ExpectQuery(`SELECT .* FROM provider_profiles WHERE id = \$1`).
@@ -507,6 +510,7 @@ func TestPatchProfile_SAMLRejectsMissingMetadata(t *testing.T) {
 		false, []byte("{}"), "oauth2", "", "", "", nil, "", "", nil, "unknown", nil, nil, nil, nil, nil,
 		nil, // client_secret_ref
 		nil, // client_secret_fingerprint
+		nil, // owner_workspace
 	)
 
 	mock.ExpectQuery(`SELECT .* FROM provider_profiles WHERE id = \$1`).
@@ -533,6 +537,7 @@ func TestPatchProfile_SAMLAcceptsCompleteMetadata(t *testing.T) {
 		false, []byte("{}"), "api_key", "", "", "", nil, "", "", nil, "unknown", nil, nil, nil, nil, nil,
 		nil, // client_secret_ref
 		nil, // client_secret_fingerprint
+		nil, // owner_workspace
 	)
 
 	mock.ExpectQuery(`SELECT .* FROM provider_profiles WHERE id = \$1`).
@@ -564,7 +569,7 @@ func TestPatchProfile_SAMLAcceptsCompleteMetadata(t *testing.T) {
 func providerProfileColumns() []string {
 	return []string{
 		"id", "name", "client_id", "client_secret", "auth_url", "token_url", "issuer",
-		"enable_discovery", "scopes", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "description", "category", "last_health_check_at", "health_status", "health_message", "saml_idp_entity_id", "saml_idp_sso_url", "saml_idp_x509_cert", "saml_sp_entity_id", "client_secret_ref", "client_secret_fingerprint",
+		"enable_discovery", "scopes", "auth_type", "auth_header", "api_base_url", "user_info_endpoint", "params", "description", "category", "last_health_check_at", "health_status", "health_message", "saml_idp_entity_id", "saml_idp_sso_url", "saml_idp_x509_cert", "saml_sp_entity_id", "client_secret_ref", "client_secret_fingerprint", "owner_workspace",
 	}
 }
 func TestRegisterProfile_SAML(t *testing.T) {
@@ -577,7 +582,7 @@ func TestRegisterProfile_SAML(t *testing.T) {
 	cert := testSAMLProviderCertificatePEM(t)
 
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name`).
-		WithArgs("test-saml-provider").
+		WithArgs("test-saml-provider", nil).
 		WillReturnError(sql.ErrNoRows)
 
 	rows := sqlmock.NewRows([]string{"id"}).AddRow("c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2")
@@ -603,6 +608,7 @@ func TestRegisterProfile_SAML(t *testing.T) {
 			cert,
 			"https://broker.example.com/saml/sp",
 			sqlmock.AnyArg(), // client_secret_fingerprint
+			nil,              // owner_workspace
 		).
 		WillReturnRows(rows)
 

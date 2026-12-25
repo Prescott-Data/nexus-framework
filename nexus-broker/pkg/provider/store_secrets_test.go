@@ -43,6 +43,7 @@ var profileColumns = []string{
 	"user_info_endpoint", "params", "description", "category", "last_health_check_at",
 	"health_status", "health_message", "saml_idp_entity_id", "saml_idp_sso_url",
 	"saml_idp_x509_cert", "saml_sp_entity_id", "client_secret_ref", "client_secret_fingerprint",
+	"owner_workspace",
 }
 
 // profileRow is a provider_profiles row whose client_secret column is NULL,
@@ -51,7 +52,7 @@ var profileColumns = []string{
 func profileRow(authType string, ref interface{}) *sqlmock.Rows {
 	return sqlmock.NewRows(profileColumns).AddRow(
 		testProviderID, "acme", "client-id", nil, "https://acme/auth", "https://acme/token", nil,
-		false, "{}", authType, "", "", "", nil, "", "", nil, "unknown", nil, nil, nil, nil, nil, ref, nil,
+		false, "{}", authType, "", "", "", nil, "", "", nil, "unknown", nil, nil, nil, nil, nil, ref, nil, nil,
 	)
 }
 
@@ -73,7 +74,7 @@ func TestRegisterProfile_ExternalBackend_RowHoldsNullAndRef(t *testing.T) {
 	store, mock := newStoreWithBackend(t, backend)
 
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name = \$1`).
-		WithArgs("acme").WillReturnError(sql.ErrNoRows)
+		WithArgs("acme", nil).WillReturnError(sql.ErrNoRows)
 	// The secret is written first; the row carries NULL and the version ref,
 	// inside a transaction that commits only after the insert succeeds.
 	mock.ExpectBegin()
@@ -83,6 +84,7 @@ func TestRegisterProfile_ExternalBackend_RowHoldsNullAndRef(t *testing.T) {
 			"https://acme/auth", "https://acme/token", nil, false, pq.Array([]string{}),
 			"oauth2", "", "", "", sqlmock.AnyArg(), "", "", nil, nil, nil, nil,
 			SecretFingerprint(testSecret), // fingerprint, returned by the API
+			nil,                           // owner_workspace: a global profile
 			sqlmock.AnyArg(),              // generated id
 			sqlmock.AnyArg(),              // version reference
 		).
@@ -103,7 +105,7 @@ func TestRegisterProfile_ExternalBackend_WriteFailureWritesNoRow(t *testing.T) {
 	backend := &failingBackend{}
 	store, mock := newStoreWithBackend(t, backend)
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name = \$1`).
-		WithArgs("acme").WillReturnError(sql.ErrNoRows)
+		WithArgs("acme", nil).WillReturnError(sql.ErrNoRows)
 	// No Begin, no INSERT: the secret write fails before the row is touched.
 
 	_, err := store.RegisterProfile(`{"name":"acme","client_id":"client-id","client_secret":"s","auth_url":"https://acme/auth","token_url":"https://acme/token"}`)
@@ -399,7 +401,7 @@ func TestDeleteProfileByName_ExternalBackend_RemovesEverySecret(t *testing.T) {
 	_, _ = backend.Set(context.Background(), testProviderID, testSecret)
 	store, mock := newStoreWithBackend(t, backend)
 
-	mock.ExpectQuery(`UPDATE provider_profiles SET deleted_at = NOW\(\), client_secret = NULL WHERE name = \$1 AND deleted_at IS NULL RETURNING id`).
+	mock.ExpectQuery(`UPDATE provider_profiles SET deleted_at = NOW\(\), client_secret = NULL WHERE name = \$1 AND deleted_at IS NULL AND owner_workspace IS NULL RETURNING id`).
 		WithArgs("acme").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testProviderID))
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name = \$1 AND deleted_at IS NOT NULL`).
 		WithArgs("acme").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testProviderID)) // same row now historical; deduped
@@ -420,7 +422,7 @@ func TestInternalBackend_IsUnchanged(t *testing.T) {
 	mock.ExpectQuery(`SELECT id FROM provider_profiles WHERE name = \$1`).WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(`INSERT INTO provider_profiles`).
 		WithArgs("acme", "client-id", testSecret, "https://acme/auth", "https://acme/token", nil, false, pq.Array([]string{}),
-			"oauth2", "", "", "", sqlmock.AnyArg(), "", "", nil, nil, nil, nil, SecretFingerprint(testSecret)).
+			"oauth2", "", "", "", sqlmock.AnyArg(), "", "", nil, nil, nil, nil, SecretFingerprint(testSecret), nil).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testProviderID))
 
 	_, err = store.RegisterProfile(`{"name":"acme","auth_type":"oauth2","client_id":"client-id","client_secret":"` + testSecret + `","auth_url":"https://acme/auth","token_url":"https://acme/token"}`)

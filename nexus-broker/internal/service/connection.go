@@ -52,6 +52,12 @@ type ConnectionService interface {
 	SaveCredential(ctx context.Context, state string, credentials map[string]interface{}) (string, error)
 	Refresh(ctx context.Context, connectionID uuid.UUID) (*RefreshResponse, error)
 	ListConnections(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
+	// CreateMachineConnection creates a connection that needs no browser
+	// sign-in (POST /connections), for a machine grant profile.
+	CreateMachineConnection(ctx context.Context, req CreateMachineConnectionRequest) (*MachineConnection, error)
+	// MintToken hands out a token, acting as a subject where the grant
+	// allows (POST /connections/{id}/token).
+	MintToken(ctx context.Context, connectionID uuid.UUID, req MintTokenRequest) (*TokenGrant, error)
 	RevokeConnection(ctx context.Context, req RevokeRequest) (*RevokeResult, error)
 	ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error)
 	GetAccount(ctx context.Context, id uuid.UUID, workspaceID string) (*domain.Account, error)
@@ -77,6 +83,8 @@ type connectionService struct {
 	// agentRepo is optional. When present, revoking a connection also closes the
 	// agent sessions that were issued against it.
 	agentRepo sessionCloser
+	// grants caches tokens minted per subject (jwt_bearer, token_exchange).
+	grants *grantCache
 }
 
 // ConnectionServiceOption customises an optional dependency of the service.
@@ -139,6 +147,7 @@ func NewConnectionService(
 		stateKey:             stateKey,
 		httpClient:           httpClient,
 		probeClient:          newProbeClient(),
+		grants:               newGrantCache(defaultGrantCacheEntries),
 		enforceReturnURL:     enforceReturnURL,
 		allowedReturnDomains: allowedReturnDomains,
 	}
@@ -168,6 +177,9 @@ func (s *connectionService) CreateConsentSpec(ctx context.Context, req CreateCon
 			return nil, ErrBadGatewayWithErr(err, "secret_backend_unavailable", "Provider secret backend unavailable")
 		}
 		return nil, ErrNotFoundWithErr(err, "provider_not_found", "Provider not found")
+	}
+	if err := refuseUnownedProfile(p.OwnerWorkspace, req.WorkspaceID); err != nil {
+		return nil, err
 	}
 
 	if len(req.Scopes) == 0 {
@@ -328,6 +340,10 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 	p, err := s.providerStore.GetProfile(conn.ProviderID)
 	if err != nil {
 		return "", false, ErrInternalWithErr(err, "provider_not_found", "Provider not found")
+	}
+	if err := refuseUnownedProfile(p.OwnerWorkspace, stateData.WorkspaceID); err != nil {
+		s.connRepo.UpdateStatus(ctx, connID, "failed")
+		return "", false, err
 	}
 	// Resolve before reading any other field: if the referenced version was
 	// retired by a rotation in flight, the resolver reloads the whole row, and
@@ -495,14 +511,28 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 		return nil, "", ErrNotFoundWithErr(err, "connection_not_found", "Connection not found")
 	}
 
-	if conn.Status != "active" {
-		if conn.Status == "attention" {
-			return nil, "", ErrConflict("attention_required", "Connection requires attention. The user must re-authenticate.")
+	if err := refuseUnusable(conn); err != nil {
+		return nil, "", err
+	}
+
+	// Machine grants mint their tokens; the stored credential (if any) is
+	// never the answer.
+	switch conn.AuthType {
+	case provider.AuthTypeClientCredentials:
+		response, err := s.clientCredentialsToken(ctx, conn)
+		if err != nil {
+			return nil, "", err
 		}
-		if conn.Status == StatusRevoked {
-			return nil, "", ErrGone("connection_revoked", "Connection has been revoked. A new connection must be established.")
+		return response, conn.ProviderName, nil
+	case provider.AuthTypeJWTBearer:
+		// No subject named: the default subject, or the issuer itself.
+		grant, err := s.mintJWTBearer(ctx, conn, "")
+		if err != nil {
+			return nil, "", err
 		}
-		return nil, "", ErrBadRequest("connection_not_active", "Connection not active")
+		return grant.Response, conn.ProviderName, nil
+	case provider.AuthTypeTokenExchange:
+		return nil, "", subjectTokenRequired()
 	}
 
 	token, err := s.tokenRepo.Get(ctx, connectionID)

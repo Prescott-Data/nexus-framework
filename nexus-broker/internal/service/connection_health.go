@@ -10,6 +10,7 @@ import (
 
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/domain"
 	"github.com/Prescott-Data/nexus-framework/nexus-broker/internal/repository"
+	"github.com/Prescott-Data/nexus-framework/nexus-broker/pkg/provider"
 	"github.com/google/uuid"
 )
 
@@ -139,6 +140,11 @@ func (w *ConnectionHealthWorker) isProviderDown(providerID uuid.UUID) bool {
 func (w *ConnectionHealthWorker) checkConnection(ctx context.Context, c *domain.ConnectionWithProvider) string {
 	if c.AuthType == "oauth2" {
 		return w.checkOAuth2Connection(ctx, c)
+	}
+	// A machine grant's credential is proven each time a token is minted;
+	// probing it here would mint tokens nobody asked for.
+	if provider.IsMachineAuthType(c.AuthType) {
+		return "unknown"
 	}
 
 	// Providers explicitly marked as non-validatable (validation.skip) have no
