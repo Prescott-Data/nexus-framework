@@ -68,7 +68,12 @@ func (s *Store) ResolveClientSecret(ctx context.Context, p *Profile) error {
 		s.backfillFingerprint(p, "client_secret", *p.ClientSecret) // internal backend: the column value
 		return nil
 	}
-	if p.AuthType != "" && p.AuthType != "oauth2" {
+	if !UsesClientSecret(p.AuthType) {
+		return nil
+	}
+	if ClientSecretOptional(p.AuthType) && p.ClientSecretRef == nil && p.ClientSecretFingerprint == nil {
+		// Registered without a secret (a fingerprint is written with every
+		// secret, a reference with every external one): none to resolve.
 		return nil
 	}
 	if !s.externalSecrets() {
@@ -322,6 +327,70 @@ type Profile struct {
 	ClientSecretMissing bool `json:"-" db:"-"`
 }
 
+// Machine grant auth types: connections that need no browser sign-in. They
+// use the profile's token_url, client_id, client_secret, scopes and params
+// (audience, resource, token_endpoint_auth_method, subject_token_type).
+const (
+	// AuthTypeClientCredentials is the OAuth 2.0 client credentials grant
+	// (RFC 6749 §4.4): the client acts as itself.
+	AuthTypeClientCredentials = "client_credentials"
+	// AuthTypeJWTBearer is the JWT bearer assertion grant (RFC 7523 §2.1):
+	// the broker signs an assertion, optionally naming a subject to act as
+	// under a trust an administrator granted the issuer.
+	AuthTypeJWTBearer = "jwt_bearer"
+	// AuthTypeTokenExchange is OAuth 2.0 token exchange (RFC 8693): a
+	// caller's subject token is exchanged for an access token.
+	AuthTypeTokenExchange = "token_exchange"
+)
+
+// IsMachineAuthType reports whether connections of this auth type are created
+// without a browser (POST /connections) rather than by consent.
+func IsMachineAuthType(authType string) bool {
+	switch authType {
+	case AuthTypeClientCredentials, AuthTypeJWTBearer, AuthTypeTokenExchange:
+		return true
+	}
+	return false
+}
+
+// UsesClientSecret reports whether profiles of this auth type authenticate to
+// the provider's token endpoint with a client secret.
+func UsesClientSecret(authType string) bool {
+	return authType == "" || authType == "oauth2" || IsMachineAuthType(authType)
+}
+
+// ClientSecretOptional reports whether a profile of this auth type may have no
+// client secret at all (an assertion or a subject token authenticates it).
+func ClientSecretOptional(authType string) bool {
+	return authType == AuthTypeJWTBearer || authType == AuthTypeTokenExchange
+}
+
+func validateMachineProfile(p Profile) error {
+	if p.TokenURL == nil || strings.TrimSpace(*p.TokenURL) == "" {
+		return fmt.Errorf("token_url: missing required field")
+	}
+	if p.AuthType == AuthTypeClientCredentials {
+		if p.ClientID == nil || strings.TrimSpace(*p.ClientID) == "" {
+			return fmt.Errorf("client_id: missing required field")
+		}
+		if p.ClientSecret == nil || strings.TrimSpace(*p.ClientSecret) == "" {
+			return fmt.Errorf("client_secret: missing required field")
+		}
+	}
+	if p.Params != nil {
+		var params struct {
+			Method *string `json:"token_endpoint_auth_method"`
+		}
+		if err := json.Unmarshal(*p.Params, &params); err != nil {
+			return fmt.Errorf("params: must be a JSON object: %w", err)
+		}
+		if params.Method != nil && *params.Method != "client_secret_basic" && *params.Method != "client_secret_post" {
+			return fmt.Errorf("params.token_endpoint_auth_method: unsupported value '%s' (client_secret_basic or client_secret_post)", *params.Method)
+		}
+	}
+	return nil
+}
+
 // ErrInvalidProfile marks a caller error in an update or patch payload, so
 // handlers can answer 400 rather than 500.
 var ErrInvalidProfile = errors.New("invalid provider profile")
@@ -419,6 +488,11 @@ func (s *Store) RegisterProfile(profileJSON string) (*Profile, error) {
 
 	case "api_key", "basic_auth", "header", "query_param", "hmac_payload", "aws_sigv4":
 		// Only name is required for static auth types
+
+	case AuthTypeClientCredentials, AuthTypeJWTBearer, AuthTypeTokenExchange:
+		if err := validateMachineProfile(p); err != nil {
+			return nil, err
+		}
 
 	default:
 		return nil, fmt.Errorf("auth_type: unsupported value '%s'", p.AuthType)

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -21,7 +23,7 @@ import (
 // CallbackHandler handles OAuth callback and token exchange
 type CallbackHandler struct {
 	svc                   service.ConnectionService
-	audit                 *audit.Service
+	audit                 audit.Logger
 	subjectBinding        string
 	connectionOwner       ConnectionOwner
 	connectionStatus      func(ctx context.Context, connectionID uuid.UUID) (string, error)
@@ -40,7 +42,7 @@ type CallbackHandler struct {
 // CallbackHandlerConfig holds the dependencies for CallbackHandler
 type CallbackHandlerConfig struct {
 	Service service.ConnectionService
-	Audit   *audit.Service
+	Audit   audit.Logger
 	// SubjectBinding is "off", "optional" (default) or "required" (see Subject).
 	SubjectBinding string
 	// ConnectionStatus reports a connection's status without releasing anything.
@@ -187,6 +189,10 @@ func NewCallbackHandler(cfg CallbackHandlerConfig) *CallbackHandler {
 		}
 	}
 
+	if svc, ok := cfg.Audit.(*audit.Service); ok && svc == nil {
+		cfg.Audit = nil // a typed nil would defeat the nil checks below
+	}
+
 	return &CallbackHandler{
 		subjectBinding:        bindingMode(cfg.SubjectBinding),
 		connectionOwner:       cfg.ConnectionOwner,
@@ -214,6 +220,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	if errors.As(err, &svcErr) {
 		if svcErr.HTTPStatus >= 500 {
 			log.Printf("[ERROR] %d %s: %v (cause: %v)", svcErr.HTTPStatus, svcErr.Code, svcErr.Message, svcErr.Err)
+		}
+		if svcErr.Details != nil {
+			httputil.WriteErrorWithDetails(w, svcErr.HTTPStatus, svcErr.Code, svcErr.Message, svcErr.Details)
+			return
 		}
 		httputil.WriteError(w, svcErr.HTTPStatus, svcErr.Code, svcErr.Message)
 	} else {
@@ -426,6 +436,73 @@ func (h *CallbackHandler) GetToken(w http.ResponseWriter, r *http.Request) {
 
 	h.logAuditEvent(&connectionID, "token_retrieved", releaseRecord(r, nil), r)
 	httputil.WriteJSON(w, http.StatusOK, withoutRefreshToken(response))
+}
+
+// maxMintBody caps POST /connections/{id}/token: a subject, or a subject
+// token (a JWT or an opaque token) and its type.
+const maxMintBody = 64 << 10
+
+// MintToken handles POST /connections/{connection_id}/token: a token for the
+// connection, acting as the subject the body names where the connection's
+// grant allows (jwt_bearer: subject; token_exchange: subject_token). The
+// subject and subject token travel in the body, never in the URL. The answer
+// has GET's shape. The audit records the connection, its auth type and the
+// subject acted as ("acting_as"; "subject" is the X-Nexus-Subject workspace
+// the release is for), never a token.
+func (h *CallbackHandler) MintToken(w http.ResponseWriter, r *http.Request) {
+	connectionID, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "connectionID")))
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_connection_id", "Invalid connection ID")
+		return
+	}
+	var req service.MintTokenRequest
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxMintBody+1))
+	if err != nil || len(raw) > maxMintBody {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_body", "Could not read the request body")
+		return
+	}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := json.Unmarshal(raw, &req); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "invalid_json", "Request body must be a JSON object")
+			return
+		}
+	}
+
+	owner, ownerErr := h.ownerOf(r, connectionID)
+	if h.refuseForSubject(w, r, &connectionID, owner, ownerErr) {
+		return
+	}
+
+	grant, err := h.svc.MintToken(r.Context(), connectionID, req)
+	if err != nil {
+		failure := map[string]string{"error": serviceErrorCode(err)}
+		if req.Subject != "" {
+			failure["acting_as"] = strings.TrimSpace(req.Subject)
+		}
+		h.logAuditEvent(&connectionID, "token_issue_failed", releaseRecord(r, failure), r)
+		writeServiceError(w, err)
+		return
+	}
+
+	record := map[string]string{"auth_type": grant.AuthType}
+	if grant.Subject != "" {
+		record["acting_as"] = grant.Subject
+	}
+	if req.SubjectToken != "" {
+		record["subject_token_type"] = strings.TrimSpace(req.SubjectTokenType)
+	}
+	h.metricTokenGet.WithLabelValues(grant.ProviderName, "false").Inc()
+	h.logAuditEvent(&connectionID, "token_issued", releaseRecord(r, record), r)
+	httputil.WriteJSON(w, http.StatusOK, withoutRefreshToken(grant.Response))
+}
+
+// serviceErrorCode is the API error code an error answers with.
+func serviceErrorCode(err error) string {
+	var svcErr *service.ServiceError
+	if errors.As(err, &svcErr) {
+		return svcErr.Code
+	}
+	return "internal_error"
 }
 
 func bindingMode(mode string) string {

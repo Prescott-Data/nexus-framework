@@ -10,6 +10,10 @@ type ServiceError struct {
 	Code       string // Machine-readable error code (e.g. "provider_not_found")
 	Message    string // Human-readable message
 	Err        error  // Underlying cause
+	// Details is extra machine-readable context returned to the caller (the
+	// API error body's "details"), such as the OAuth error code a provider
+	// answered. Never secrets.
+	Details any
 }
 
 func (e *ServiceError) Error() string {

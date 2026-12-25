@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -58,6 +59,51 @@ func (h *ConnectionsHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, connections)
+}
+
+// maxCreateConnectionBody caps POST /connections. The largest field is a
+// private key in PEM, a few kilobytes.
+const maxCreateConnectionBody = 64 << 10
+
+// Create handles POST /connections: a connection that needs no browser
+// sign-in, for a provider profile of a machine grant type (client_credentials,
+// jwt_bearer, token_exchange). The answer never echoes credentials.
+func (h *ConnectionsHandler) Create(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCreateConnectionBody+1))
+	if err != nil || len(raw) > maxCreateConnectionBody {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_body", "Could not read the request body")
+		return
+	}
+	var req service.CreateMachineConnectionRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_json", "Request body must be a JSON object")
+		return
+	}
+
+	conn, err := h.svc.CreateMachineConnection(r.Context(), req)
+	if err != nil {
+		var svcErr *service.ServiceError
+		code := "internal_error"
+		if errors.As(err, &svcErr) {
+			code = svcErr.Code
+		}
+		h.logAudit("connection.create_failed", nil, map[string]interface{}{
+			"workspace_id": req.WorkspaceID,
+			"provider_id":  req.ProviderID,
+			"error":        code,
+		}, r)
+		writeServiceError(w, err)
+		return
+	}
+
+	h.logAudit("connection.created", &conn.ConnectionID, map[string]interface{}{
+		"workspace_id":  req.WorkspaceID,
+		"provider_id":   req.ProviderID,
+		"provider_name": conn.ProviderName,
+		"auth_type":     conn.AuthType,
+		"account_label": conn.AccountLabel,
+	}, r)
+	httputil.WriteJSON(w, http.StatusCreated, conn)
 }
 
 // revokeRequestBody is the optional body of a revoke request. Both fields are
@@ -134,7 +180,7 @@ func (h *ConnectionsHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 		Reason:       reason,
 	})
 	if err != nil {
-		h.logRevocation("connection.revoke_failed", &connectionID, map[string]interface{}{
+		h.logAudit("connection.revoke_failed", &connectionID, map[string]interface{}{
 			"error":  err.Error(),
 			"reason": reason,
 		}, r)
@@ -142,7 +188,7 @@ func (h *ConnectionsHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logRevocation("connection.revoked", &connectionID, map[string]interface{}{
+	h.logAudit("connection.revoked", &connectionID, map[string]interface{}{
 		"provider_name":    result.ProviderName,
 		"reason":           reason,
 		"already_revoked":  result.AlreadyRevoked,
@@ -153,7 +199,7 @@ func (h *ConnectionsHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-func (h *ConnectionsHandler) logRevocation(eventType string, connectionID *uuid.UUID, data map[string]interface{}, r *http.Request) {
+func (h *ConnectionsHandler) logAudit(eventType string, connectionID *uuid.UUID, data map[string]interface{}, r *http.Request) {
 	if h.audit == nil {
 		return
 	}

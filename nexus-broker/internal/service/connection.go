@@ -52,6 +52,12 @@ type ConnectionService interface {
 	SaveCredential(ctx context.Context, state string, credentials map[string]interface{}) (string, error)
 	Refresh(ctx context.Context, connectionID uuid.UUID) (*RefreshResponse, error)
 	ListConnections(ctx context.Context, workspaceID string) ([]domain.ConnectionSummary, error)
+	// CreateMachineConnection creates a connection that needs no browser
+	// sign-in (POST /connections), for a machine grant profile.
+	CreateMachineConnection(ctx context.Context, req CreateMachineConnectionRequest) (*MachineConnection, error)
+	// MintToken hands out a token, acting as a subject where the grant
+	// allows (POST /connections/{id}/token).
+	MintToken(ctx context.Context, connectionID uuid.UUID, req MintTokenRequest) (*TokenGrant, error)
 	RevokeConnection(ctx context.Context, req RevokeRequest) (*RevokeResult, error)
 	ListAccounts(ctx context.Context, workspaceID, providerName string) ([]domain.AccountSummary, error)
 	GetAccount(ctx context.Context, id uuid.UUID, workspaceID string) (*domain.Account, error)
@@ -502,17 +508,21 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 		return nil, "", ErrNotFoundWithErr(err, "connection_not_found", "Connection not found")
 	}
 
-	if conn.Status != "active" {
-		if conn.Status == "attention" {
-			return nil, "", ErrConflict("attention_required", "Connection requires attention. The user must re-authenticate.")
-		}
-		if conn.Status == StatusRevoked {
-			return nil, "", ErrGone("connection_revoked", "Connection has been revoked. A new connection must be established.")
-		}
-		return nil, "", ErrBadRequest("connection_not_active", "Connection not active")
-	}
-	if err := refuseUnownedProfile(conn.ProviderOwnerWorkspace, conn.WorkspaceID); err != nil {
+	if err := refuseUnusable(conn); err != nil {
 		return nil, "", err
+	}
+
+	// Machine grants mint their tokens; the stored credential (if any) is
+	// never the answer.
+	switch conn.AuthType {
+	case provider.AuthTypeClientCredentials:
+		response, err := s.clientCredentialsToken(ctx, conn)
+		if err != nil {
+			return nil, "", err
+		}
+		return response, conn.ProviderName, nil
+	case provider.AuthTypeJWTBearer, provider.AuthTypeTokenExchange:
+		return nil, "", ErrBadRequest("unsupported_auth_type", "Unsupported provider auth_type")
 	}
 
 	token, err := s.tokenRepo.Get(ctx, connectionID)
