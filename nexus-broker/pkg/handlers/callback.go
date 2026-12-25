@@ -244,7 +244,7 @@ func (h *CallbackHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	returnURL, hasIDToken, err := h.svc.ExchangeCodeForTokens(r.Context(), state, code, errorParam, errorDesc)
+	returnURL, hasIDToken, err := h.svc.ExchangeCodeForTokens(r.Context(), state, code, errorParam, errorDesc, r.URL.Query())
 	h.histogramExchangeDur.Observe(time.Since(start).Seconds())
 
 	if err != nil {

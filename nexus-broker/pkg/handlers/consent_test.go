@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/google/uuid"
@@ -28,8 +29,8 @@ func (m *MockConnectionService) CreateConsentSpec(ctx context.Context, req servi
 	return nil, args.Error(1)
 }
 
-func (m *MockConnectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string) (string, bool, error) {
-	args := m.Called(ctx, state, code, errorParam, errorDesc)
+func (m *MockConnectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string, callback url.Values) (string, bool, error) {
+	args := m.Called(ctx, state, code, errorParam, errorDesc, callback)
 	return args.String(0), args.Bool(1), args.Error(2)
 }
 

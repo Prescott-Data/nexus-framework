@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -76,8 +77,8 @@ func (m *MockAgentConnectionService) CreateConsentSpec(ctx context.Context, req 
 	return nil, args.Error(1)
 }
 
-func (m *MockAgentConnectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string) (string, bool, error) {
-	args := m.Called(ctx, state, code, errorParam, errorDesc)
+func (m *MockAgentConnectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string, callback url.Values) (string, bool, error) {
+	args := m.Called(ctx, state, code, errorParam, errorDesc, callback)
 	return args.String(0), args.Bool(1), args.Error(2)
 }
 

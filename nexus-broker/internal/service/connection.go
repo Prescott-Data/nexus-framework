@@ -43,7 +43,7 @@ var promptValues = map[string]struct{}{"none": {}, "login": {}, "consent": {}, "
 
 type ConnectionService interface {
 	CreateConsentSpec(ctx context.Context, req CreateConsentRequest) (*ConsentSpecResponse, error)
-	ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string) (string, bool, error)
+	ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string, callback url.Values) (string, bool, error)
 	ExchangeSAMLResponse(ctx context.Context, r *http.Request) (string, error)
 	GetSAMLMetadata(ctx context.Context, providerID uuid.UUID) ([]byte, error)
 	GetToken(ctx context.Context, connectionID uuid.UUID) (map[string]interface{}, string, error)
@@ -302,7 +302,10 @@ func (s *connectionService) CreateConsentSpec(ctx context.Context, req CreateCon
 	}
 }
 
-func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string) (string, bool, error) {
+// ExchangeCodeForTokens completes a consent. callback is the whole query of the
+// provider's redirect back: the values the profile declares as location facts
+// are read from it (see location.go), nothing else is.
+func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, code, errorParam, errorDesc string, callback url.Values) (string, bool, error) {
 	if errorParam != "" {
 		return "", false, fmt.Errorf("oauth error: %s - %s", errorParam, errorDesc)
 	}
@@ -397,6 +400,10 @@ func (s *connectionService) ExchangeCodeForTokens(ctx context.Context, state, co
 			}
 		}
 	}
+
+	// Where the account lives, where the provider serves each account at its
+	// own address. Learned first: the identity lookup may need the address.
+	s.learnLocation(ctx, p, tokens, callback)
 
 	// Which account this consent was for, where the provider declares how to tell
 	// (#130). The id_token is trusted only when it was verified above.
@@ -534,6 +541,15 @@ func (s *connectionService) GetToken(ctx context.Context, connectionID uuid.UUID
 				return nil, "", ErrInternalWithErr(err, "invalid_token_format", "Invalid refreshed token format")
 			}
 		}
+	}
+
+	// A connection to a provider that serves each account at its own address
+	// is usable only once it knows where its account lives (location.go).
+	if missing := missingLocation(conn.APIBaseURL, credentials); len(missing) > 0 {
+		_ = s.connRepo.UpdateStatus(ctx, connectionID, "attention")
+		return nil, "", ErrConflict("attention_required", fmt.Sprintf(
+			"The connection does not know which %s account it is for (%s was not learned at sign-in). The user must reconnect.",
+			conn.ProviderName, strings.Join(missing, ", ")))
 	}
 
 	if token.ExpiresAt != nil {

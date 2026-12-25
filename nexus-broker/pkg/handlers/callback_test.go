@@ -23,7 +23,7 @@ func TestHandleCallback_Success(t *testing.T) {
 		Service: mockSvc,
 	})
 
-	mockSvc.On("ExchangeCodeForTokens", mock.Anything, "test-state", "test-code", "", "").
+	mockSvc.On("ExchangeCodeForTokens", mock.Anything, "test-state", "test-code", "", "", mock.Anything).
 		Return("http://localhost/return?status=success", true, nil)
 
 	req, _ := http.NewRequest("GET", "/auth/callback?state=test-state&code=test-code", nil)
@@ -42,7 +42,7 @@ func TestHandleCallback_Error(t *testing.T) {
 		Service: mockSvc,
 	})
 
-	mockSvc.On("ExchangeCodeForTokens", mock.Anything, "test-state", "test-code", "", "").
+	mockSvc.On("ExchangeCodeForTokens", mock.Anything, "test-state", "test-code", "", "", mock.Anything).
 		Return("", false, errors.New("exchange failed"))
 
 	req, _ := http.NewRequest("GET", "/auth/callback?state=test-state&code=test-code", nil)

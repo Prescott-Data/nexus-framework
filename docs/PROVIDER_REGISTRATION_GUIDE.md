@@ -73,6 +73,24 @@ jq -n '{
      -d @- | jq .
 ```
 
+### Providers whose accounts each live at their own address
+
+Some providers serve each account at its own address: a Salesforce org at its instance host, a QuickBooks company under its realm id, an Atlassian site under its cloud id. For these, `api_base_url` is a template over facts the Broker records with the credential at sign-in:
+
+| Provider | `api_base_url` | `params.location` |
+|---|---|---|
+| Salesforce | `{instance_url}/services/data/v59.0` | none: the token response carries `instance_url` |
+| QuickBooks Online | `https://quickbooks.api.intuit.com/v3/company/{realmId}` | `{"realmId": {"from": "callback"}}` |
+| Jira (Atlassian) | `https://api.atlassian.com/ex/jira/{cloudId}` | `{"cloudId": {"from": "lookup", "url": "https://api.atlassian.com/oauth/token/accessible-resources", "path": "id"}}` |
+| Xero | `https://api.xero.com/api.xro/2.0` | `{"tenantId": {"from": "lookup", "url": "https://api.xero.com/connections", "path": "tenantId"}}` |
+
+- `callback` reads the value from the provider's redirect back to the Broker (query parameter `param`, which defaults to the field name).
+- `lookup` makes one GET with the new credential. The answer is either the account itself or a list of the accounts the credential reaches. A list must hold exactly one account; the Broker never picks one of several.
+- A fact never replaces a field the token response already set, and it survives token refreshes.
+- A placeholder that opens the template must hold an absolute `http(s)` URL. Any other placeholder is escaped as one path segment.
+- A connection whose template cannot be filled is marked as needing attention. Its token fetch answers `409 attention_required` and names the missing fact, so callers ask the person to reconnect, as they do for any connection needing attention. A half-filled address is never handed out.
+- The facts are returned with the token, at the top level and in `credentials`. For example, Xero's API expects `tenantId` in the `Xero-tenant-id` header.
+
 ### Step 3: Verification
 Generate a connection URL to test the flow.
 

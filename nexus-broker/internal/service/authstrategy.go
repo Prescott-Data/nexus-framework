@@ -145,9 +145,13 @@ func renderEndpoint(endpoint string, creds map[string]interface{}) string {
 // supplies their instance URL at connect time, stored as "base_url" in the
 // per-connection credential blob. The provider's configured base URL always
 // wins when present.
+//
+// A provider whose accounts each live at their own address has a template for
+// a base URL, filled from facts recorded with the credential (see location.go);
+// while any of them is missing the connection has no base URL.
 func effectiveBaseURL(providerBaseURL string, creds map[string]interface{}) string {
 	if strings.TrimSpace(providerBaseURL) != "" {
-		return providerBaseURL
+		return renderBaseURL(strings.TrimSpace(providerBaseURL), creds)
 	}
 	if v, ok := creds["base_url"].(string); ok {
 		return strings.TrimSpace(v)

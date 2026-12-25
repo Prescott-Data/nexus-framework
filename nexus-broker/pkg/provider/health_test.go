@@ -25,6 +25,19 @@ func TestHealthWorker_CheckProvider_NonOAuth2_MissingURLs(t *testing.T) {
 	assert.Contains(t, msg, "No API Base URL or User Info Endpoint configured")
 }
 
+func TestHealthWorker_CheckProvider_PerAccountAddressIsNotProbed(t *testing.T) {
+	// An address template names each account's own host; there is no one
+	// provider-wide URL to probe.
+	worker := NewHealthWorker(nil, time.Minute)
+
+	status, msg := worker.checkProvider(context.Background(), Profile{
+		AuthType:   "api_key",
+		APIBaseURL: "{instance_url}/services/data/v59.0",
+	})
+	assert.Equal(t, "unknown", status)
+	assert.Contains(t, msg, "each account")
+}
+
 func TestHealthWorker_CheckProvider_NonOAuth2_Healthy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "HEAD", r.Method)
