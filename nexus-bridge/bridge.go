@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand"
 	"net/http"
 	"time"
 
 	oauthsdk "github.com/Prescott-Data/nexus-framework/nexus-sdk"
 
 	"github.com/Prescott-Data/nexus-framework/nexus-bridge/pkg/auth"
+	"github.com/Prescott-Data/nexus-framework/nexus-bridge/pkg/retry"
 	"github.com/Prescott-Data/nexus-framework/nexus-bridge/telemetry"
 	"github.com/gorilla/websocket"
 	"google.golang.org/grpc"
@@ -73,6 +73,12 @@ func NewStandard(oauthClient auth.TokenProvider, agentLabels map[string]string, 
 // MaintainWebSocket is the main entry point. It runs a loop that attempts
 // to establish and manage a connection, with a backoff policy for retries.
 func (b *Bridge) MaintainWebSocket(ctx context.Context, connectionID string, endpointURL string, handler Handler) error {
+	backoff := retry.New(retry.Policy{
+		Min:    b.retryPolicy.MinBackoff,
+		Max:    b.retryPolicy.MaxBackoff,
+		Jitter: b.retryPolicy.Jitter,
+	})
+
 	for {
 		err := b.manageConnection(ctx, connectionID, endpointURL, handler)
 		if err != nil {
@@ -92,9 +98,13 @@ func (b *Bridge) MaintainWebSocket(ctx context.Context, connectionID string, end
 			return ctx.Err()
 		default:
 			// Connection dropped for a recoverable reason, wait and retry.
-			backoff := b.calculateBackoff()
-			b.logger.Info("Reconnecting", "connectionID", connectionID, "after", backoff)
-			time.Sleep(backoff)
+			wait := backoff.Next()
+			b.logger.Info("Reconnecting", "connectionID", connectionID, "after", wait)
+			if err := backoff.Wait(ctx, wait); err != nil {
+				b.logger.Info("Context cancelled during backoff; shutting down bridge", "connectionID", connectionID)
+				b.metrics.SetConnectionStatus(0)
+				return err
+			}
 		}
 	}
 }
@@ -115,18 +125,20 @@ func (b *Bridge) MaintainGRPCConnection(
 	run func(ctx context.Context, conn *grpc.ClientConn) error,
 	opts ...grpc.DialOption,
 ) error {
-	backoff := b.retryPolicy.MinBackoff
+	backoff := retry.New(retry.Policy{
+		Min:    b.retryPolicy.MinBackoff,
+		Max:    b.retryPolicy.MaxBackoff,
+		Jitter: b.retryPolicy.Jitter,
+	})
 	attempt := 0
 
 	for {
 		if attempt > 0 {
-			wait := b.applyJitter(backoff)
+			wait := backoff.Next()
 			b.logger.Info("Reconnecting gRPC", "target", target, "attempt", attempt, "after", wait)
-			select {
-			case <-ctx.Done():
+			if err := backoff.Wait(ctx, wait); err != nil {
 				b.logger.Info("Context cancelled during backoff; stopping gRPC bridge", "connectionID", connectionID)
-				return ctx.Err()
-			case <-time.After(wait):
+				return err
 			}
 		}
 		attempt++
@@ -138,7 +150,6 @@ func (b *Bridge) MaintainGRPCConnection(
 		conn, err := grpc.NewClient(target, dialOpts...)
 		if err != nil {
 			b.logger.Error(err, "Failed to dial gRPC target", "target", target, "attempt", attempt)
-			backoff = b.growBackoff(backoff)
 			continue
 		}
 
@@ -176,7 +187,6 @@ func (b *Bridge) MaintainGRPCConnection(
 		}
 
 		b.logger.Error(err, "gRPC run loop exited with error; will retry", "connectionID", connectionID, "attempt", attempt)
-		backoff = b.growBackoff(backoff)
 	}
 }
 
@@ -409,31 +419,4 @@ func (b *Bridge) runEventLoop(ctx context.Context, connectionID string, token *a
 			b.logger.Error(refreshErr, "Failed to refresh token in-place; will allow connection to drop on expiry", "connectionID", connectionID)
 		}
 	}
-}
-
-// growBackoff doubles the current backoff, capping at MaxBackoff.
-func (b *Bridge) growBackoff(current time.Duration) time.Duration {
-	next := current * 2
-	if next > b.retryPolicy.MaxBackoff || next <= 0 {
-		return b.retryPolicy.MaxBackoff
-	}
-	return next
-}
-
-// applyJitter adds random jitter to a duration to prevent thundering herd
-// when multiple agents reconnect simultaneously after a gateway restart.
-func (b *Bridge) applyJitter(d time.Duration) time.Duration {
-	if b.retryPolicy.Jitter <= 0 {
-		return d
-	}
-	return d + time.Duration(rand.Int63n(int64(b.retryPolicy.Jitter)))
-}
-
-// calculateBackoff returns a flat backoff with jitter (used by MaintainWebSocket).
-func (b *Bridge) calculateBackoff() time.Duration {
-	backoff := b.retryPolicy.MinBackoff + time.Duration(rand.Int63n(int64(b.retryPolicy.Jitter)))
-	if backoff > b.retryPolicy.MaxBackoff {
-		return b.retryPolicy.MaxBackoff
-	}
-	return backoff
 }

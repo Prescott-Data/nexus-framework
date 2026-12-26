@@ -721,3 +721,61 @@ func TestGRPC_BackoffGrowsExponentially(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSocket_ContextCancelledDuringBackoff(t *testing.T) {
+	t.Parallel()
+	authClient := &mockTokenProvider{
+		getTokenFunc: func(ctx context.Context, connectionID string) (*auth.Token, error) {
+			return &auth.Token{
+				Strategy:    auth.AuthStrategy{Type: "oauth2"},
+				Credentials: auth.Credentials{"access_token": "tok"},
+				ExpiresAt:   time.Now().Add(1 * time.Hour).Unix(),
+			}, nil
+		},
+	}
+
+	upgraded := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		select {
+		case upgraded <- struct{}{}:
+		default:
+		}
+		conn.Close()
+	}))
+	defer server.Close()
+
+	// A long backoff ensures the loop is sleeping when the context is cancelled.
+	b := New(authClient, WithRetryPolicy(RetryPolicy{
+		MinBackoff: 10 * time.Second,
+		MaxBackoff: 10 * time.Second,
+		Jitter:     0,
+	}), WithLogger(&testLogger{t: t}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errChan := make(chan error, 1)
+
+	go func() {
+		errChan <- b.MaintainWebSocket(ctx, "conn-123", "ws"+server.URL[4:], &mockHandler{})
+	}()
+
+	select {
+	case <-upgraded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("websocket was never established")
+	}
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-errChan:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("bridge did not exit promptly after context cancellation during backoff")
+	}
+}
